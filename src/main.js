@@ -5,6 +5,7 @@ import dChi from './data/吃.json';
 import dCai from './data/菜.json';
 
 {
+const VERSION = '0.4';
 const STROKES = { '水': dShui, '吃': dChi, '菜': dCai };
 
 // ---------- Characters taught in this mission ----------
@@ -484,6 +485,7 @@ function finish() {
   S.missionsDone++; S.level = Math.max(S.level, 2); S.coins += 10; save(); hud();
   step = STEPS.length; renderMission();
   const lines = [
+    ['Game version', VERSION],
     ['3D speed', report.fps + ' frames per second (30 or more is smooth)'],
     ['Putonghua voice', report.voice],
     ['Writing 水', report.writing],
