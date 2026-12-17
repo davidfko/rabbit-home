@@ -2,6 +2,7 @@
 import HanziWriter from 'hanzi-writer';
 import { pinyin } from 'pinyin-pro';
 import { S, save, report, note, CHARS, ORDER, STYLES, VERSION, recordSkill, mastered } from './state.js';
+import { renderer } from './scene.js';
 import { loadEngine, record, transcribe, engineInfo, loudness, promptInfo } from './whisper.js';
 
 import d1 from './data/水.json'; import d2 from './data/菜.json'; import d3 from './data/吃.json'; import d4 from './data/買.json'; import d5 from './data/錢.json';
@@ -229,6 +230,7 @@ export function reportText() {
     `3D speed: ${report.fps} frames per second`,
     `Putonghua voice: ${report.voice}`,
     `Speech engine: ${report.engineLoad ? 'loaded in ' + report.engineLoad + ' s (' + engineInfo() + ')' : report.engineError ? 'load error: ' + report.engineError : 'not loaded'}; steering: ${promptInfo()}`,
+    `Graphics memory: ${renderer.info.memory.geometries} shapes, ${renderer.info.memory.textures} pictures`,
     `Places done: ${Object.keys(S.done).filter((k) => S.done[k]).join(', ') || 'none'}`,
     'Activity:', ...report.log.map((l) => '- ' + l),
     `Device: ${navigator.userAgent}`].join('\n');

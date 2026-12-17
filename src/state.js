@@ -1,5 +1,5 @@
 // Game data and the save file (kept only on this iPad).
-export const VERSION = '1.0';
+export const VERSION = '1.1';
 
 // Chapter 1: the 10 characters. hint = link to the Cantonese she already knows.
 export const CHARS = {
@@ -47,6 +47,13 @@ export function mastered(ch) {
   return days.size >= 2;
 }
 
-// Test report for Dad (not saved).
-export const report = { fps: 0, voice: 'not checked', log: [] };
-export const note = (msg) => { report.log.push(msg); if (report.log.length > 30) report.log.shift(); };
+// Test report for Dad. The activity list is kept on the iPad so it survives a reload.
+const LOGKEY = 'rabbit-game.log';
+let saved = []; try { saved = JSON.parse(localStorage.getItem(LOGKEY)) || []; } catch {}
+export const report = { fps: 0, voice: 'not checked', log: saved };
+const stamp = () => new Date().toTimeString().slice(0, 5);
+export const note = (msg) => {
+  report.log.push(stamp() + ' ' + msg); if (report.log.length > 40) report.log.shift();
+  try { localStorage.setItem(LOGKEY, JSON.stringify(report.log)); } catch {}
+};
+note('game opened (v' + VERSION + ')');

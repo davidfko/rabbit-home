@@ -27,8 +27,20 @@ export const pickable = (obj, id) => { obj.traverse((o) => { o.userData.pick = i
 // ---------- The active place (town or a room) ----------
 export const world = { root: new THREE.Group(), mode: 'room' };
 scene.add(world.root);
+// Free the graphics memory of a place we have left (the rabbit is kept).
+function dispose(root) {
+  root.traverse((o) => {
+    if (o.userData.keep) return;
+    if (o.geometry) o.geometry.dispose();
+    const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    ms.forEach((m) => { if (m.map && !m.map.userData.shared) m.map.dispose(); m.dispose(); });
+  });
+}
 export function setRoot(group, mode, sky) {
   scene.remove(world.root);
+  const old = world.root;
+  old.children.filter((c) => c.userData.keep).forEach((c) => old.remove(c));
+  dispose(old);
   world.root = group; world.mode = mode;
   scene.add(group);
   scene.background = new THREE.Color(sky);
@@ -70,7 +82,7 @@ export function burstHearts(pos, n = 8) {
   if (!heartTex) {
     const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
     x.fillStyle = '#ff5c8a'; x.beginPath(); x.moveTo(32, 56); x.bezierCurveTo(-10, 28, 14, -2, 32, 18); x.bezierCurveTo(50, -2, 74, 28, 32, 56); x.fill();
-    heartTex = new THREE.CanvasTexture(c);
+    heartTex = new THREE.CanvasTexture(c); heartTex.userData.shared = true;
   }
   for (let i = 0; i < n; i++) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTex, transparent: true }));
@@ -139,7 +151,7 @@ function loop(now) {
   onFrame.forEach((f) => f(dt, now));
   for (let i = anims.length - 1; i >= 0; i--) { const a = anims[i]; const t = Math.min(1, (now - a.t0) / a.dur); a.fn(t); if (t >= 1) { anims.splice(i, 1); a.res(); } }
   for (let i = hearts.length - 1; i >= 0; i--) {
-    const s = hearts[i]; s.userData.t += dt; s.userData.v.y -= 3 * dt; s.position.addScaledVector(s.userData.v, dt);
+    const s = hearts[i]; if (!s.parent) { hearts.splice(i, 1); continue; } s.userData.t += dt; s.userData.v.y -= 3 * dt; s.position.addScaledVector(s.userData.v, dt);
     s.material.opacity = 1 - s.userData.t / 1.4;
     if (s.userData.t > 1.4) { s.parent && s.parent.remove(s); hearts.splice(i, 1); }
   }

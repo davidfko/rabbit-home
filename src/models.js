@@ -24,6 +24,7 @@ export function buildRabbit() {
   head.add(mesh(new THREE.SphereGeometry(0.06, 10, 8), pink, 0, -0.02, 0.5, false));
   r.add(mesh(new THREE.SphereGeometry(0.22, 14, 10), mat(0xffffff, { roughness: 1 }), 0, 0.6, -0.85));
   r.userData.head = head;
+  r.userData.keep = true;
   return pickable(r, 'rabbit');
 }
 
