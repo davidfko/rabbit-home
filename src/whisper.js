@@ -56,8 +56,41 @@ export async function record(ms) {
   return out.getChannelData(0);
 }
 
-export async function transcribe(samples) {
+// Loudness check, so silence is not turned into words.
+export function loudness(samples) {
+  let sum = 0; for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  return Math.sqrt(sum / Math.max(1, samples.length));
+}
+
+let promptMode = 'not tried';
+export function promptInfo() { return promptMode; }
+
+// Transcribe. With `hint` (the words this task expects), the engine is steered toward them,
+// which stops it guessing common phrases like 吃饭 when she says 吃菜.
+export async function transcribe(samples, hint) {
   const t0 = performance.now();
+  const done = (text) => ({ text: (text || '').trim(), secs: ((performance.now() - t0) / 1000).toFixed(1) });
+  if (hint && !promptMode.startsWith('failed')) {
+    try {
+      const tk = asr.tokenizer;
+      const id = (t) => (tk._tokenizer && tk._tokenizer.token_to_id ? tk._tokenizer.token_to_id(t) : undefined) ?? (tk.model && tk.model.tokens_to_ids ? tk.model.tokens_to_ids.get(t) : undefined);
+      const ids = ['<|startofprev|>', '<|startoftranscript|>', '<|zh|>', '<|transcribe|>', '<|notimestamps|>'].map(id);
+      if (ids.some((x) => x == null)) throw new Error('special tokens not found');
+      const enc = tk.encode(' ' + hint, { add_special_tokens: false });
+      const promptIds = Array.isArray(enc) ? enc : (enc.input_ids || enc.ids);
+      const init = [ids[0], ...promptIds.map(Number), ids[1], ids[2], ids[3], ids[4]];
+      const feats = await asr.processor(samples);
+      const out = await asr.model.generate({ inputs: feats.input_features, decoder_input_ids: init, max_new_tokens: 24 });
+      const seq = (out.sequences || out)[0].tolist().map(Number);
+      const after = seq.lastIndexOf(ids[4]);
+      let text = tk.decode(seq.slice(after + 1), { skip_special_tokens: true }).trim();
+      if (text.startsWith(hint.trim())) text = text.slice(hint.trim().length); // never count the hint itself
+      promptMode = 'working';
+      return done(text);
+    } catch (e) {
+      promptMode = 'failed: ' + (e.message || e);
+    }
+  }
   const r = await asr(samples, { language: 'chinese', task: 'transcribe' });
-  return { text: (r.text || '').trim(), secs: ((performance.now() - t0) / 1000).toFixed(1) };
+  return done(r.text);
 }
