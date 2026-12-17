@@ -381,45 +381,66 @@ function listenStep(done) {
 
 // ---------- Speaking check ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const ACCEPT = ['吃菜', '吃', '菜', '持菜', '池菜', '赤菜', '吃彩', '吃才', '吃财', '痴菜', '吃蔡'];
+const CHI = ['吃', '持', '池', '赤', '痴', '迟', '尺', '七', '期'];
+const CAI = ['菜', '彩', '才', '财', '蔡', '采', '材', '踩', '猜'];
 function speakCard(done) {
   let tries = 0;
   show(`<h2>Tell ${esc(S.name)} to eat</h2><div class="big small">吃菜</div><div class="py">chī cài</div>
     <p class="sub">Tap the microphone, then say it clearly.</p>
     <div class="row"><button id="hear" class="ghost">Hear it first</button><button id="mic" class="mic">Tap and speak</button></div>
-    <p id="smsg" class="sub"></p><button id="skip" class="link">Skip speaking today</button>`);
+    <p id="smsg" class="sub"></p>
+    <div id="tips" class="hint" hidden><b>If the microphone will not listen:</b><br>1. Close other apps that use the microphone (FaceTime, calls, voice memos).<br>2. iPad Settings &gt; Apps &gt; Safari &gt; Microphone: choose Ask or Allow.<br>3. iPad Settings &gt; Apple Intelligence &amp; Siri: Siri must be on.<br>4. Try opening the game in a normal Safari tab instead of from the Home Screen.</div>
+    <button id="skip" class="link">Skip speaking today</button>`);
   $('hear').onclick = () => speak('吃菜');
   $('skip').onclick = () => { if (report.speaking === 'not tried') report.speaking = 'skipped'; hide(); done(false); };
   if (!SR) { report.speaking = 'not available in this browser'; $('smsg').textContent = 'Speech recognition is not available here. You can skip for today.'; $('mic').disabled = true; return; }
-  $('mic').onclick = () => {
+  let primeMic = false; // after an audio-capture error, wake the microphone first
+  const errors = [];
+  const listen = () => {
     let rec;
     try { rec = new SR(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('smsg').textContent = 'The microphone could not start.'; return; }
     rec.lang = 'zh-CN'; rec.interimResults = false; rec.maxAlternatives = 5; rec.continuous = false;
-    let got = false;
-    $('mic').disabled = true; $('mic').textContent = 'Listening...';
+    let got = false, ended = false;
+    $('mic').disabled = true; $('mic').textContent = 'Listening...'; $('smsg').textContent = 'Say 吃菜 now.';
+    const watchdog = setTimeout(() => { if (!ended) { try { rec.abort(); } catch {} } }, 9000);
     rec.onresult = (e) => {
       got = true;
       const alts = Array.from(e.results[0]).map((a) => a.transcript.replace(/[\s。，,.!！?？]/g, ''));
       report.heard = alts.join(' / ');
       tries++;
-      if (alts.some((a) => ACCEPT.some((w) => a.includes(w)))) {
+      const ok = alts.some((a) => a.includes('吃菜') || (CHI.some((c) => a.includes(c)) && CAI.some((c) => a.includes(c))));
+      if (ok) {
         report.speaking = `passed on try ${tries}`;
         $('smsg').textContent = `I heard "${alts[0]}". ${S.name} understood you!`;
         setTimeout(() => { hide(); done(true); }, 1200);
       } else {
-        $('smsg').textContent = `I heard "${alts[0] || 'nothing'}". Listen and try again.`;
+        const half = alts.some((a) => CHI.some((c) => a.includes(c)) || CAI.some((c) => a.includes(c)));
+        $('smsg').textContent = half ? `I heard "${alts[0]}". Say both words: chī cài.` : `I heard "${alts[0] || 'nothing'}". Listen and try again.`;
         report.speaking = `not matched yet (${tries} tries)`;
       }
     };
     rec.onerror = (e) => {
-      const why = e.error === 'not-allowed' || e.error === 'service-not-allowed'
-        ? 'The microphone or Siri is blocked. In this preview that is expected; on the game\'s own web address, check that Siri is on and allow the microphone.'
-        : e.error === 'no-speech' ? 'I did not hear anything. Try again a little louder.' : 'Speech check error: ' + e.error;
-      report.speaking = 'error: ' + e.error;
+      errors.push(e.error);
+      report.speaking = 'error: ' + errors.join(', ');
+      let why = 'Speech check error: ' + e.error + '. Tap to try again.';
+      if (e.error === 'audio-capture') { primeMic = true; why = 'The microphone did not pick up sound. Tap the button again. If it still fails, see the tips below.'; $('tips').hidden = false; }
+      else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { why = 'The microphone or Siri is blocked. See the tips below.'; $('tips').hidden = false; }
+      else if (e.error === 'no-speech') why = 'I did not hear anything. Try again a little louder.';
+      else if (e.error === 'aborted') why = 'I stopped listening. Tap to try again.';
       $('smsg').textContent = why;
     };
-    rec.onend = () => { $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
+    rec.onend = () => { ended = true; clearTimeout(watchdog); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
     try { rec.start(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('mic').disabled = false; }
+  };
+  $('mic').onclick = () => {
+    try { speechSynthesis.cancel(); } catch {}
+    if (primeMic && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      // Opening the microphone directly first switches the iPad's audio from "play" to "record".
+      $('mic').disabled = true; $('smsg').textContent = 'Waking up the microphone...';
+      navigator.mediaDevices.getUserMedia({ audio: true }).then((st) => { st.getTracks().forEach((t) => t.stop()); setTimeout(listen, 300); }, (e) => { errors.push('mic ' + e.name); report.speaking = 'error: ' + errors.join(', '); $('mic').disabled = false; $('smsg').textContent = 'The microphone is blocked. See the tips below.'; $('tips').hidden = false; });
+      return;
+    }
+    listen();
   };
 }
 
