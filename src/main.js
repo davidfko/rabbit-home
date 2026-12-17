@@ -390,19 +390,44 @@ function speakCard(done) {
     <div class="row"><button id="hear" class="ghost">Hear it first</button><button id="mic" class="mic">Tap and speak</button></div>
     <p id="smsg" class="sub"></p>
     <div id="tips" class="hint" hidden><b>If the microphone will not listen:</b><br>1. Close other apps that use the microphone (FaceTime, calls, voice memos).<br>2. iPad Settings &gt; Apps &gt; Safari &gt; Microphone: choose Ask or Allow.<br>3. iPad Settings &gt; Apple Intelligence &amp; Siri: Siri must be on.<br>4. Try opening the game in a normal Safari tab instead of from the Home Screen.</div>
+    <div id="kb" hidden><p class="sub"><b>Backup:</b> tap the box, switch the keyboard to Chinese, tap the keyboard's microphone and say 吃菜.</p>
+    <input id="kbin" lang="zh-CN" autocomplete="off" placeholder="Speak with the keyboard microphone"></div>
+    <button id="kbshow" class="link">Use the keyboard microphone instead</button>
     <button id="skip" class="link">Skip speaking today</button>`);
+  $('kbshow').onclick = () => { $('kb').hidden = false; $('kbin').focus(); };
+  $('kbin').oninput = () => {
+    const a = $('kbin').value.replace(/[\s。，,.!！?？]/g, '');
+    if (a.includes('吃菜') || (CHI.some((c) => a.includes(c)) && CAI.some((c) => a.includes(c)))) {
+      report.speaking = 'passed with keyboard dictation' + (errors.length ? ' (mic errors: ' + errors.join(', ') + ')' : ''); report.heard = a;
+      $('smsg').textContent = `I got "${a}". ${S.name} understood you!`; $('kbin').blur();
+      setTimeout(() => { hide(); done(true); }, 1200);
+    }
+  };
   $('hear').onclick = () => speak('吃菜');
-  $('skip').onclick = () => { if (report.speaking === 'not tried') report.speaking = 'skipped'; hide(); done(false); };
-  if (!SR) { report.speaking = 'not available in this browser'; $('smsg').textContent = 'Speech recognition is not available here. You can skip for today.'; $('mic').disabled = true; return; }
+  $('skip').onclick = () => { if (report.speaking === 'not tried') report.speaking = 'skipped without trying'; else if (!/^passed/.test(report.speaking)) report.speaking += ', then skipped'; hide(); done(false); };
+  if (!SR) { $('kb').hidden = false; report.speaking = 'not available in this browser'; $('smsg').textContent = 'Speech recognition is not available here. You can skip for today.'; $('mic').disabled = true; return; }
   let primeMic = false; // after an audio-capture error, wake the microphone first
   const errors = [];
   const listen = () => {
     let rec;
     try { rec = new SR(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('smsg').textContent = 'The microphone could not start.'; return; }
     rec.lang = 'zh-CN'; rec.interimResults = false; rec.maxAlternatives = 5; rec.continuous = false;
-    let got = false, ended = false;
+    let got = false, ended = false, anyEvent = false;
+    if (!errors.length) report.speaking = 'listening started, no reply';
     $('mic').disabled = true; $('mic').textContent = 'Listening...'; $('smsg').textContent = 'Say 吃菜 now.';
-    const watchdog = setTimeout(() => { if (!ended) { try { rec.abort(); } catch {} } }, 9000);
+    ['onaudiostart', 'onsoundstart', 'onspeechstart'].forEach((k) => { rec[k] = () => { anyEvent = true; }; });
+    const watchdog = setTimeout(() => {
+      if (ended) return;
+      try { rec.abort(); } catch {}
+      if (!got) {
+        errors.push(anyEvent ? 'heard sound but no words' : 'microphone never started');
+        report.speaking = 'error: ' + errors.join(', ');
+        primeMic = true; ended = true;
+        $('mic').disabled = false; $('mic').textContent = 'Tap and speak';
+        $('smsg').textContent = 'The microphone did not respond. Tap again, or use the keyboard microphone below.';
+        $('tips').hidden = false; $('kb').hidden = false;
+      }
+    }, 8000);
     rec.onresult = (e) => {
       got = true;
       const alts = Array.from(e.results[0]).map((a) => a.transcript.replace(/[\s。，,.!！?？]/g, ''));
@@ -428,8 +453,9 @@ function speakCard(done) {
       else if (e.error === 'no-speech') why = 'I did not hear anything. Try again a little louder.';
       else if (e.error === 'aborted') why = 'I stopped listening. Tap to try again.';
       $('smsg').textContent = why;
+      $('kb').hidden = false;
     };
-    rec.onend = () => { ended = true; clearTimeout(watchdog); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
+    rec.onend = () => { if (ended) return; ended = true; clearTimeout(watchdog); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
     try { rec.start(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('mic').disabled = false; }
   };
   $('mic').onclick = () => {
@@ -463,6 +489,7 @@ function finish() {
     ['Writing 水', report.writing],
     ['Listening 菜', report.listening],
     ['Speaking 吃菜', report.speaking + (report.heard ? ' — heard: ' + report.heard : '')],
+    ['Mic test', report.micTest || 'not run'],
   ];
   const text = 'Phase 0 test report\n' + lines.map(([a, b]) => a + ': ' + b).join('\n') + '\nDevice: ' + navigator.userAgent;
   show(`<h2>Mission complete. Level 2!</h2><p class="sub">${esc(S.name)} had breakfast. You learned 水, 菜 and 吃. +10 coins.</p>
@@ -493,7 +520,17 @@ function welcome() {
     <label for="nm">Rabbit's name</label><input id="nm" maxlength="16" autocomplete="off" value="${esc(S.name)}" placeholder="Type a name">
     <label>Fur</label><div class="swatches">${opt('fur', FURS, S.fur, (v) => v.c)}</div>
     <label>Home style</label><div class="swatches">${opt('style', STYLES, S.style, (v) => v.wall)}</div>
-    <div class="row"><button id="go">Start the first mission</button></div><p id="wm" class="sub"></p>`);
+    <div class="row"><button id="mtest" class="ghost">Test microphone</button><button id="go">Start the first mission</button></div><p id="wm" class="sub"></p>`);
+  $('mtest').onclick = () => {
+    if (!SR) { $('wm').textContent = 'Speech recognition is not available in this browser.'; report.micTest = 'not available'; return; }
+    let rec; try { rec = new SR(); } catch (e) { $('wm').textContent = 'Could not start: ' + e.message; return; }
+    rec.lang = 'zh-CN'; let done = false;
+    $('wm').textContent = 'Listening... say 你好 (nǐ hǎo)';
+    const t = setTimeout(() => { if (!done) { done = true; try { rec.abort(); } catch {} report.micTest = 'no response after 8 seconds'; $('wm').textContent = 'Mic test: no response after 8 seconds.'; } }, 8000);
+    rec.onresult = (e) => { done = true; clearTimeout(t); const h = e.results[0][0].transcript; report.micTest = 'worked, heard ' + h; $('wm').textContent = 'Mic test worked. I heard: ' + h; };
+    rec.onerror = (e) => { done = true; clearTimeout(t); report.micTest = 'error: ' + e.error; $('wm').textContent = 'Mic test error: ' + e.error; };
+    try { rec.start(); } catch (e) { report.micTest = 'could not start: ' + e.message; }
+  };
   card.querySelectorAll('.swatch').forEach((b) => b.onclick = () => {
     S[b.dataset.g] = b.dataset.k;
     card.querySelectorAll(`.swatch[data-g="${b.dataset.g}"]`).forEach((x) => x.classList.toggle('on', x === b));
