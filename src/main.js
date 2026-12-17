@@ -4,9 +4,10 @@ import dShui from './data/水.json';
 import dChi from './data/吃.json';
 import dCai from './data/菜.json';
 import { loadEngine, record, transcribe, engineInfo } from './whisper.js';
+import { pinyin } from 'pinyin-pro';
 
 {
-const VERSION = '0.10';
+const VERSION = '0.11';
 const STROKES = { '水': dShui, '吃': dChi, '菜': dCai };
 
 // ---------- Characters taught in this mission ----------
@@ -405,94 +406,79 @@ function listenStep(done) {
 }
 
 // ---------- Speaking check ----------
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const CHI = ['吃', '持', '池', '赤', '痴', '迟', '尺'];
-const CAI = ['菜', '彩', '才', '财', '蔡', '采', '材', '踩', '猜'];
-function speakCard(done, note) {
+// ---------- Speaking check (in-game speech engine) ----------
+// Compare by sound: turn what was heard into pinyin (tones ignored) and look for "chi cai".
+const sylls = (t) => pinyin(t, { toneType: 'none', type: 'array' }).map((x) => x.toLowerCase());
+const TARGET = ['chi', 'cai'];
+function matches(text) {
+  const a = sylls(text.replace(/[\s。，,.!！?？、]/g, ''));
+  for (let i = 0; i + TARGET.length <= a.length; i++) if (TARGET.every((t, j) => a[i + j] === t)) return true;
+  return false;
+}
+const heardPy = (t) => pinyin(t.replace(/[\s。，,.!！?？、]/g, ''));
+let engineLoadStarted = false;
+function preloadEngine() {
+  if (engineLoadStarted) return; engineLoadStarted = true;
+  const t0 = performance.now();
+  loadEngine((mb, total) => { report.engineProgress = `${mb} of ${total} MB`; const el = $('smsg'); if (el && el.dataset.loading) el.textContent = `Getting the speech engine ready: ${mb} of ${total} MB`; })
+    .then(() => { report.engineReady = true; report.engineLoad = ((performance.now() - t0) / 1000).toFixed(0); })
+    .catch((e) => { engineLoadStarted = false; report.engineError = e.message || String(e); });
+}
+function speakCard(done) {
   let tries = 0;
+  const log = [];
   show(`<h2>Tell ${esc(S.name)} to eat</h2><div class="big small">吃菜</div><div class="py">chī cài</div>
-    <p class="sub">${note || 'Tap the microphone, then say it clearly.'}</p>
+    <p class="sub">Tap the button, then say it clearly within 3 seconds.</p>
     <div class="row"><button id="hear" class="ghost">Hear it first</button><button id="mic" class="mic">Tap and speak</button></div>
     <p id="smsg" class="sub"></p>
-    <div id="tips" class="hint" hidden><b>If the microphone will not listen:</b><br>1. Close other apps that use the microphone (FaceTime, calls, voice memos).<br>2. iPad Settings &gt; Apps &gt; Safari &gt; Microphone: choose Ask or Allow.<br>3. iPad Settings &gt; Apple Intelligence &amp; Siri: Siri must be on.<br>4. Try opening the game in a normal Safari tab instead of from the Home Screen.</div>
+    <div id="tips" class="hint" hidden><b>If the microphone will not work:</b><br>1. Close other apps that use the microphone (FaceTime, calls, voice memos).<br>2. iPad Settings &gt; Apps &gt; Safari &gt; Microphone: choose Ask or Allow.<br>3. Use Wi-Fi the first time, so the speech engine can download.</div>
     <div id="kb" hidden><p class="sub"><b>Backup:</b> tap the box, switch the keyboard to Chinese, tap the keyboard's microphone and say 吃菜.</p>
     <input id="kbin" lang="zh-CN" autocomplete="off" placeholder="Speak with the keyboard microphone"></div>
     <button id="kbshow" class="link">Use the keyboard microphone instead</button>
     <button id="skip" class="link">Skip speaking today</button>`);
-  $('kbshow').onclick = () => { $('kb').hidden = false; $('kbin').focus(); };
-  $('kbin').oninput = () => {
-    const a = $('kbin').value.replace(/[\s。，,.!！?？]/g, '');
-    if (a.includes('吃菜') || (CHI.some((c) => a.includes(c)) && CAI.some((c) => a.includes(c)))) {
-      report.speaking = 'passed with keyboard dictation' + (errors.length ? ' (mic errors: ' + errors.join(', ') + ')' : ''); report.heard = a;
-      $('smsg').textContent = `I got "${a}". ${S.name} understood you!`; $('kbin').blur();
-      setTimeout(() => { hide(); done(true); }, 1200);
-    }
+  const pass = (how, text) => {
+    report.speaking = `passed ${how} on try ${tries}` + (log.length ? ' (' + log.join('; ') + ')' : '');
+    report.heard = text;
+    $('smsg').textContent = `I heard "${text}" (${heardPy(text)}). ${S.name} understood you!`;
+    setTimeout(() => { hide(); done(true); }, 1500);
   };
   $('hear').onclick = () => speak('吃菜');
-  $('skip').onclick = () => { if (report.speaking === 'not tried') report.speaking = 'skipped without trying'; else if (!/^passed/.test(report.speaking)) report.speaking += ', then skipped'; hide(); done(false); };
-  if (!SR) { $('kb').hidden = false; report.speaking = 'not available in this browser'; $('smsg').textContent = 'Speech recognition is not available here. You can skip for today.'; $('mic').disabled = true; return; }
-  const errors = [];
-  const listen = () => {
-    let rec;
-    try { rec = new SR(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('smsg').textContent = 'The microphone could not start.'; return; }
-    rec.lang = 'zh-CN'; rec.interimResults = true; rec.maxAlternatives = 5; rec.continuous = false;
-    let got = false, ended = false, anyEvent = false, passed = false, lastAlts = [];
-    if (!errors.length) report.speaking = 'listening started, no reply';
-    $('mic').disabled = true; $('mic').textContent = 'Listening...'; $('smsg').textContent = 'Your turn: say 吃菜 now.';
-    ['onaudiostart', 'onsoundstart', 'onspeechstart'].forEach((k) => { rec[k] = () => { anyEvent = true; }; });
-    const judge = (alts, final) => {
-      if (passed || !alts.length) return;
-      lastAlts = alts; got = true; report.heard = alts.join(' / ');
-      const ok = alts.some((a) => a.includes('吃菜') || (CHI.some((c) => a.includes(c)) && CAI.some((c) => a.includes(c))));
-      if (ok) {
-        passed = true; tries++;
-        report.speaking = `passed on try ${tries}` + (errors.length ? ' (earlier: ' + errors.join(', ') + ')' : '');
-        $('smsg').textContent = `I heard "${alts[0]}". ${S.name} understood you!`;
-        setTimeout(() => { hide(); done(true); }, 1200);
-      } else if (final) {
-        tries++;
-        const half = alts.some((a) => CHI.some((c) => a.includes(c)) || CAI.some((c) => a.includes(c)));
-        $('smsg').textContent = half ? `I heard "${alts[0]}". Say both words: chī cài.` : `I heard "${alts[0]}". Listen and try again.`;
-        report.speaking = `not matched yet (${tries} tries)`;
-      } else {
-        $('smsg').textContent = `Hearing: ${alts[0]}`;
+  $('skip').onclick = () => { report.speaking = (log.length ? log.join('; ') + ', then ' : '') + 'skipped'; hide(); done(false); };
+  $('kbshow').onclick = () => { $('kb').hidden = false; $('kbin').focus(); };
+  $('kbin').oninput = () => { const a = $('kbin').value; if (matches(a)) { tries++; $('kbin').blur(); pass('with keyboard dictation', a); } };
+  preloadEngine();
+  $('mic').onclick = async () => {
+    const b = $('mic'), m = $('smsg');
+    b.disabled = true;
+    try { speechSynthesis.cancel(); } catch {}
+    try {
+      if (!report.engineReady) {
+        m.dataset.loading = '1'; m.textContent = 'Getting the speech engine ready' + (report.engineProgress ? ': ' + report.engineProgress : '...');
+        await loadEngine(() => {}); delete m.dataset.loading;
+        report.engineReady = true;
+        m.textContent = 'Ready! Tap again and say 吃菜.'; b.disabled = false; b.textContent = 'Tap and speak';
+        return;
       }
-    };
-    // If Safari goes silent, give the button back but do not stop the session (stopping makes later ones deaf).
-    const hard = setTimeout(() => {
-      if (ended || passed) return;
-      ended = true;
-      if (!got) {
-        errors.push(anyEvent ? 'mic on but no words' : 'microphone never started');
-        report.speaking = 'error: ' + errors.join(', ');
-        $('smsg').textContent = 'I could not make out any words. Tap again, or use the keyboard microphone below.';
-        $('tips').hidden = false; $('kb').hidden = false;
-      } else judge(lastAlts, true);
-      $('mic').disabled = false; $('mic').textContent = 'Tap and speak';
-    }, 12000);
-    rec.onresult = (e) => {
-      const alts = [];
-      for (let i = 0; i < e.results[e.results.length - 1].length; i++) {
-        alts.push(Array.from(e.results).map((r) => (r[i] || r[0]).transcript).join('').replace(/[\s。，,.!！?？]/g, ''));
-      }
-      judge(alts.filter(Boolean), e.results[e.results.length - 1].isFinal);
-    };
-    rec.onerror = (e) => {
-      errors.push(e.error);
-      report.speaking = 'error: ' + errors.join(', ');
-      let why = 'Speech check error: ' + e.error + '. Tap to try again.';
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { why = 'The microphone or Siri is blocked. See the tips below.'; $('tips').hidden = false; }
-      else if (e.error === 'no-speech' || e.error === 'aborted') why = 'I did not hear anything. Tap and try again a little louder.';
-      else if (e.error === 'audio-capture') { why = 'The microphone did not pick up sound. Tap again, or see the tips below.'; $('tips').hidden = false; }
-      if (!passed) $('smsg').textContent = why;
-      $('kb').hidden = false;
-    };
-    rec.onend = () => { clearTimeout(hard); if (ended) return; ended = true; if (got && !passed) judge(lastAlts, true); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
-    try { rec.start(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('mic').disabled = false; }
-  };
-  $('mic').onclick = () => {
-    $('mic').disabled = true; $('smsg').textContent = 'Listen first...';
-    speakThen('吃菜', listen);
+      let left = 3; b.textContent = 'Listening... 3';
+      m.textContent = 'Say 吃菜 now';
+      const tick = setInterval(() => { left--; if (left > 0) b.textContent = 'Listening... ' + left; }, 1000);
+      const samples = await record(3000);
+      clearInterval(tick);
+      b.textContent = 'Thinking...'; m.textContent = '';
+      const r = await transcribe(samples);
+      tries++;
+      if (matches(r.text)) { pass('with speech engine', r.text); return; }
+      log.push(`#${tries} heard "${r.text}" in ${r.secs} s`);
+      report.speaking = 'not matched yet: ' + log.join('; ');
+      m.textContent = r.text ? `I heard "${r.text}" (${heardPy(r.text)}). Try again: chī cài.` : 'I did not hear anything. Try again a little louder.';
+      if (tries >= 3) $('kb').hidden = false;
+    } catch (e) {
+      log.push('error: ' + (e.name || '') + ' ' + (e.message || e));
+      report.speaking = log.join('; ');
+      m.textContent = /NotAllowed|Permission/i.test(e.name + e.message) ? 'The microphone is blocked. See the tips below.' : 'Something went wrong: ' + (e.message || e) + '. See the tips below.';
+      $('tips').hidden = false; $('kb').hidden = false;
+    }
+    b.disabled = false; b.textContent = 'Tap and speak';
   };
 }
 
@@ -516,8 +502,7 @@ function finish() {
     ['Writing 水', report.writing],
     ['Listening 菜', report.listening],
     ['Speaking 吃菜', report.speaking + (report.heard ? ' — heard: ' + report.heard : '')],
-    ['Mic test', report.micTest || 'not run'],
-    ['Speech engine (beta)', (report.engine || []).join('; ') || 'not tried'],
+    ['Speech engine', (report.engineLoad ? 'loaded in ' + report.engineLoad + ' s (' + engineInfo() + ')' : report.engineError ? 'load error: ' + report.engineError : 'not loaded') + ((report.engine || []).length ? '; tests: ' + report.engine.join('; ') : '')],
   ];
   const text = 'Phase 0 test report\n' + lines.map(([a, b]) => a + ': ' + b).join('\n') + '\nDevice: ' + navigator.userAgent;
   show(`<h2>Mission complete. Level 2!</h2><p class="sub">${esc(S.name)} had breakfast. You learned 水, 菜 and 吃. +10 coins.</p>
@@ -539,6 +524,7 @@ function resumeSpeak() {
   speakCard(afterSpeak, '<b>Microphone ready.</b> Tap it and say 吃菜.');
 }
 function startMission() {
+  preloadEngine();
   buildWorld(); step = 0; onPick = null; renderMission(); hud();
   learnCard('水', () => writeCard('水', async () => {
     step++; renderMission(); await fillBowl();
@@ -556,13 +542,13 @@ function welcome() {
     <label for="nm">Rabbit's name</label><input id="nm" maxlength="16" autocomplete="off" value="${esc(S.name)}" placeholder="Type a name">
     <label>Fur</label><div class="swatches">${opt('fur', FURS, S.fur, (v) => v.c)}</div>
     <label>Home style</label><div class="swatches">${opt('style', STYLES, S.style, (v) => v.wall)}</div>
-    <div class="row"><button id="mtest" class="ghost">Test microphone</button><button id="go">Start the mission</button></div><p id="wm" class="sub"></p>
-    <div class="hint"><b>Beta: in-game speech engine.</b> Downloads about 100 MB once, then works without Safari's speech service.
+    <div class="row"><button id="go">Start the mission</button></div><p id="wm" class="sub"></p>
+    <div class="hint"><b>Speech engine test.</b> Downloads about 100 MB once (use Wi-Fi), then checks your speaking inside the game.
     <div class="row"><button id="etest" class="ghost">Load speech engine</button><button id="ecopy" class="ghost">Copy results</button></div><p id="em" class="sub"></p></div>`);
   let eState = report.engineReady ? 'ready' : 'idle';
   if (eState === 'ready') $('etest').textContent = 'Record 3 seconds: say 吃菜';
   $('ecopy').onclick = () => {
-    const txt = `Engine test v${VERSION}\nEngine: ${engineInfo() || 'not loaded'}${report.engineLoad ? ', loaded in ' + report.engineLoad + ' s' : ''}\n${(report.engine || []).join('\n') || 'no recordings'}\nMic test: ${report.micTest || 'not run'}\nDevice: ${navigator.userAgent}`;
+    const txt = `Engine test v${VERSION}\nEngine: ${engineInfo() || 'not loaded'}${report.engineLoad ? ', loaded in ' + report.engineLoad + ' s' : ''}\n${(report.engine || []).join('\n') || 'no recordings'}\nDevice: ${navigator.userAgent}`;
     navigator.clipboard.writeText(txt).then(() => { $('em').textContent = 'Copied. Paste it into the chat with Claude.'; }, () => { $('em').textContent = 'Copy was blocked. Take a screenshot instead.'; });
   };
   $('etest').onclick = async () => {
@@ -584,29 +570,11 @@ function welcome() {
       const samples = await record(3000);
       $('em').textContent = 'Thinking...';
       const r = await transcribe(samples);
-      const a = r.text.replace(/[\s。，,.!！?？]/g, '');
-      const ok = a.includes('吃菜') || (CHI.some((c) => a.includes(c)) && CAI.some((c) => a.includes(c)));
+      const ok = matches(r.text);
       (report.engine = report.engine || []).push(`#${report.engine.length + 1} heard "${r.text}" in ${r.secs} s${ok ? ' (match)' : ''}`);
       $('em').textContent = `Heard: "${r.text}" (took ${r.secs} s)${ok ? '. That counts as 吃菜!' : ''}`;
     } catch (e) { (report.engine = report.engine || []).push('error: ' + (e.message || e)); $('em').textContent = 'Error: ' + (e.message || e); }
     eState = 'ready'; b.disabled = false; b.textContent = 'Record again: say 吃菜';
-  };
-  $('mtest').onclick = () => {
-    if (!SR) { $('wm').textContent = 'Speech recognition is not available in this browser.'; report.micTest = 'not available'; return; }
-    const n = (report.micTests = (report.micTests || 0) + 1);
-    const note = (r) => { report.micTest = (report.micTest && report.micTest !== 'not run' && n > 1 ? report.micTest + '; ' : '') + '#' + n + ' ' + r; };
-    $('mtest').disabled = true; $('wm').textContent = 'Listen first...';
-    speakThen('你好', () => {
-      let rec; try { rec = new SR(); } catch (e) { $('wm').textContent = 'Could not start: ' + e.message; $('mtest').disabled = false; return; }
-      rec.lang = 'zh-CN'; rec.interimResults = true; rec.continuous = false; let done = false, h = '';
-      $('wm').textContent = 'Your turn: say 你好 (nǐ hǎo)';
-      const fin = (r, msg) => { if (done) return; done = true; note(r); $('wm').textContent = msg; $('mtest').disabled = false; };
-      const t = setTimeout(() => fin(h ? 'worked, heard ' + h : 'no words after 12 s', h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words heard.'), 12000);
-      rec.onresult = (e) => { h = Array.from(e.results).map((r) => r[0].transcript).join(''); $('wm').textContent = 'Hearing: ' + h; };
-      rec.onend = () => { clearTimeout(t); fin(h ? 'worked, heard ' + h : 'ended with no words', h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words heard.'); };
-      rec.onerror = (e) => { clearTimeout(t); fin('error: ' + e.error, 'Mic test error: ' + e.error); };
-      try { rec.start(); } catch (e) { fin('could not start: ' + e.message, 'Could not start.'); }
-    });
   };
   card.querySelectorAll('.swatch').forEach((b) => b.onclick = () => {
     S[b.dataset.g] = b.dataset.k;

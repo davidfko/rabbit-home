@@ -2,7 +2,15 @@
   "name": "rabbit-home",
   "private": true,
   "type": "module",
-  "scripts": { "build": "node build.mjs" },
-  "dependencies": { "three": "0.187.0", "hanzi-writer": "3.7.3" },
-  "devDependencies": { "esbuild": "0.25.0" }
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0",
+    "hanzi-writer": "3.7.3",
+    "pinyin-pro": "3.29.5"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
 }
