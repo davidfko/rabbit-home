@@ -1,13 +1,11 @@
 // Cards, buttons and the learning activities (learn, write, quiz, speak).
 import HanziWriter from 'hanzi-writer';
 import { pinyin } from 'pinyin-pro';
-import { S, save, report, note, CHARS, ORDER, STYLES, VERSION, recordSkill, mastered } from './state.js';
+import { S, save, report, note, CHARS, ORDER, CHAPTERS, STYLES, VERSION, recordSkill, mastered, introduce } from './state.js';
 import { renderer } from './scene.js';
 import { unloadEngine, loadEngine, record, transcribe, engineInfo, loudness, promptInfo } from './whisper.js';
 
-import d1 from './data/水.json'; import d2 from './data/菜.json'; import d3 from './data/吃.json'; import d4 from './data/買.json'; import d5 from './data/錢.json';
-import d6 from './data/球.json'; import d7 from './data/玩.json'; import d8 from './data/你.json'; import d9 from './data/好.json'; import d10 from './data/家.json';
-const STROKES = { '水': d1, '菜': d2, '吃': d3, '買': d4, '錢': d5, '球': d6, '玩': d7, '你': d8, '好': d9, '家': d10 };
+import { STROKES } from './strokes.js';
 
 export const $ = (id) => document.getElementById(id);
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -61,7 +59,7 @@ export function learn(ch) {
       <p class="hint">${esc(c.hint)}</p>
       <div class="row"><button id="hear" class="ghost">Hear it again</button><button id="next">Got it</button></div></div>`);
     say(ch);
-    S.chars[ch] = S.chars[ch] || {}; save();
+    S.chars[ch] = S.chars[ch] || {}; introduce(ch); save();
     $('hear').onclick = () => say(ch);
     $('next').onclick = () => { hide(); done(); };
   });
@@ -164,14 +162,16 @@ export function speak(word, title, hint) {
       <input id="kbin" lang="zh-CN" autocomplete="off" placeholder="Speak with the keyboard microphone"></div>
       <button id="kbshow" class="link">Use the keyboard microphone instead</button>
       <button id="skip" class="link">Skip speaking today</button>`);
+    const stat = (S.speech[word] = S.speech[word] || { tries: 0, passed: 0 });
     const finish = (ok) => { [...word].forEach((c) => { if (ok && CHARS[c]) recordSkill(c, 'speak'); }); hide(); done(ok); };
     const pass = (how, text) => {
+      stat.tries += tries; stat.passed++; save();
       note(`speak ${word}: passed ${how} on try ${tries}` + (log.length ? ' (' + log.join('; ') + ')' : ''));
       $('smsg').textContent = `I heard "${text}" (${pinyin(clean(text))}). Well said!`;
       setTimeout(() => finish(true), 1500);
     };
     $('hear').onclick = () => say(word);
-    $('skip').onclick = () => { note(`speak ${word}: ` + (log.length ? log.join('; ') + ', then ' : '') + 'skipped'); finish(false); };
+    $('skip').onclick = () => { stat.tries += tries; save(); note(`speak ${word}: ` + (log.length ? log.join('; ') + ', then ' : '') + 'skipped'); finish(false); };
     $('kbshow').onclick = () => { $('kb').hidden = false; $('kbin').focus(); };
     $('kbin').oninput = () => { const a = $('kbin').value; if (soundsLike(a, word)) { tries++; $('kbin').blur(); pass('with keyboard dictation', a); } };
     preloadEngine();
@@ -218,13 +218,13 @@ export function speak(word, title, hint) {
 export function stickerBook(onPick, note2) {
   const dot = (ch, k, label) => `<span class="dot ${S.chars[ch] && S.chars[ch][k] && S.chars[ch][k].length ? 'on' : ''}">${label[0]}</span>`;
   const n = ORDER.filter(mastered).length;
-  show(`<h2>My characters</h2><p class="sub">R read, W write, L listen, S speak. A star means mastered: all four, on two different days. Mastered: ${n} of ${ORDER.length}.</p>
+  show(`<h2>My characters</h2><p class="sub">R read, W write, L listen, S speak. A star means mastered: all four, on two different days. Mastered: ${n} of ${ORDER.filter((c) => S.chars[c]).length} learned.</p>
     ${onPick ? '<p class="sub"><b>Tap a character to practise it.</b></p>' : note2 ? `<p class="sub"><b>${esc(note2)}</b></p>` : ''}
-    <div class="book">${ORDER.map((ch) => {
+    ${CHAPTERS.filter((c) => c.n === 1 || c.chars.some((ch) => S.chars[ch])).map((c) => `<h3>Chapter ${c.n}: ${c.name}</h3><div class="book">${c.chars.map((ch) => {
       const seen = !!S.chars[ch];
       return `<button class="sticker ${seen ? '' : 'locked'} ${mastered(ch) ? 'star' : ''}" data-c="${ch}" ${seen && onPick ? '' : 'disabled'}><span class="sc">${seen ? ch : '?'}</span><span class="sp">${seen ? CHARS[ch].py : ''}</span>
         <span class="dots">${seen ? dot(ch, 'read', 'Read') + dot(ch, 'write', 'Write') + dot(ch, 'listen', 'Listen') + dot(ch, 'speak', 'Speak') : ''}</span></button>`;
-    }).join('')}</div><div class="row"><button id="close">Close</button></div>`);
+    }).join('')}</div>`).join('')}<div class="row"><button id="close">Close</button></div>`);
   $('close').onclick = hide;
   if (onPick) card.querySelectorAll('.sticker:not([disabled])').forEach((b) => b.onclick = () => onPick(b.dataset.c));
 }
@@ -236,6 +236,7 @@ export function reportText() {
     `Putonghua voice: ${report.voice}`,
     `Speech engine: ${report.engineLoad ? 'loaded in ' + report.engineLoad + ' s (' + engineInfo() + ')' : report.engineError ? 'load error: ' + report.engineError : 'not loaded'}; steering: ${promptInfo()}`,
     `Graphics memory: ${renderer.info.memory.geometries} shapes, ${renderer.info.memory.textures} pictures`,
+    `Speaking (passes / tries): ${Object.entries(S.speech).map(([w, v]) => `${w} ${v.passed}/${v.tries}`).join(', ') || 'none yet'}`,
     `Places done: ${Object.keys(S.done).filter((k) => S.done[k]).join(', ') || 'none'}`,
     'Activity:', ...report.log.map((l) => '- ' + l),
     `Device: ${navigator.userAgent}`].join('\n');

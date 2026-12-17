@@ -1,5 +1,5 @@
 // The town: ground, paths, four places, walking the rabbit with a joystick or by tapping.
-import { THREE, mat, mesh, makeSign, setRoot, setCam, snapCamera, input, onFrame, cam } from './scene.js';
+import { THREE, mat, mesh, makeSign, setRoot, setCam, snapCamera, input, onFrame, cam, camera } from './scene.js';
 import { S, STYLES } from './state.js';
 import { buildHouse, buildShop, buildTree, buildBench, buildFlowers, buildBall, pet } from './models.js';
 import { $, isOpen } from './ui.js';
@@ -10,7 +10,12 @@ export const PLACES = {
   market: { name: 'Market', sign: '買', x: -15, z: 2, face: Math.PI / 2 },
   park:   { name: 'Park', sign: '玩', x: 15, z: 2, face: -Math.PI / 2 },
   friend: { name: "Friend's house", sign: '好', x: 0, z: 17, face: Math.PI },
+  coinbooth: { name: 'Coin booth', sign: '一二三', x: -8, z: 11, face: Math.PI / 2 },
+  grandma: { name: "Grandparents' house", sign: '爺奶', x: -15, z: -13, face: 0 },
+  school: { name: 'School', sign: '學校', x: 15, z: -13, face: 0 },
 };
+const ACTION = { home: 'Go into your home', market: 'Go into the market', park: 'Go into the park', friend: "Go into your friend's house",
+  coinbooth: 'Go into the coin booth', grandma: "Go into Grandma and Grandpa's house", school: 'Go into the school' };
 const doorPos = (p) => new THREE.Vector3(p.x + Math.sin(p.face) * 3.6, 0, p.z + Math.cos(p.face) * 3.6);
 
 const colliders = []; // {x, z, hw, hd} boxes and {x, z, r} circles
@@ -24,7 +29,7 @@ function buildTown() {
   const ground = mesh(new THREE.CircleGeometry(40, 48), mat(0x8fd16a), 0, 0, 0, false); ground.rotation.x = -Math.PI / 2; ground.userData.ground = true; g.add(ground);
   const path = mat(0xf1dfb6);
   const strip = (x, z, w, d) => { const p = mesh(new THREE.BoxGeometry(w, 0.04, d), path, x, 0.02, z, false); p.userData.ground = true; g.add(p); };
-  strip(0, 1.5, 3, 31); strip(0, 2, 27, 3);
+  strip(0, 1.5, 3, 31); strip(0, 2, 27, 3); strip(0, -7.6, 33, 2.6); strip(-15, -8.6, 2.6, 2.4); strip(15, -8.6, 2.6, 2.4); strip(-2.4, 11, 4.4, 2.6);
   const plaza = mesh(new THREE.CylinderGeometry(4, 4, 0.05, 32), path, 0, 0.03, 2, false); plaza.userData.ground = true; g.add(plaza);
   // fountain in the middle
   g.add(mesh(new THREE.CylinderGeometry(1.4, 1.6, 0.6, 24), mat(0xcfd8dc), 0, 0.3, 2));
@@ -42,6 +47,12 @@ function buildTown() {
   place('home', buildHouse({ wall: st.wall, roof: st.roof }), 6, 5);
   place('market', buildShop({ wall: 0xfff3d6 }), 6, 5, 4.4);
   place('friend', buildHouse({ wall: 0xffe0b2, roof: 0x5b7bd5 }), 6, 5);
+  place('coinbooth', buildShop({ wall: 0xfff8e1 }), 6, 5, 4.4);
+  place('grandma', buildHouse({ wall: 0xf3e5f5, roof: 0x8e5a9b }), 6, 5);
+  const school = buildHouse({ w: 8, wall: 0xffe9a8, roof: 0x3b6fb6 });
+  school.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 3, 8), mat(0x888888), 3.4, 6.4, 0));
+  school.add(mesh(new THREE.BoxGeometry(1, 0.6, 0.05), mat(0xf25f5c), 3.9, 7.6, 0));
+  place('school', school, 8, 5);
   // park: an open lawn with a low fence, trees, bench, flowers, ball
   const park = new THREE.Group(); const P = PLACES.park; park.position.set(P.x, 0, P.z);
   const lawn = mesh(new THREE.CylinderGeometry(5.5, 5.5, 0.04, 40), mat(0x6cc24a), 0, 0.03, 0, false); lawn.userData.ground = true; park.add(lawn);
@@ -57,7 +68,7 @@ function buildTown() {
   const sign = makeSign(P.sign, 1.1); sign.position.set(-5.9, 3.1, 1.4); park.add(sign);
   g.add(park);
   // scenery trees and bushes around the edge
-  [[-8, -10], [8, -11], [-22, -8], [22, -9], [-21, 12], [21, 13], [-9, 20], [10, 21], [-27, 2], [27, 1], [-6, 8], [7, -5]].forEach(([x, z], i) => {
+  [[-7, -12], [7, -12], [-24, -6], [24, -6], [-21, 12], [21, 13], [-9, 22], [10, 21], [-27, 2], [27, 1], [7, -4], [-24, -18], [24, -18]].forEach(([x, z], i) => {
     const t = buildTree(0.9 + (i % 3) * 0.2); t.position.set(x, 0, z); g.add(t); colliders.push({ x, z, r: 0.8 });
   });
   // quest marker: a bouncing arrow
@@ -108,13 +119,27 @@ function step(dt, now) {
   const nx = walk.next && PLACES[walk.next];
   marker.visible = !!nx;
   if (nx) { const d = doorPos(nx); marker.position.set(d.x, 3.6 + Math.sin(now / 300) * 0.3, d.z); marker.rotation.y += dt * 2; }
+  // arrow at the screen edge when the next place is out of view
+  const arrow = $('arrow');
+  if (nx) {
+    const v = marker.position.clone().project(camera);
+    const behind = v.z > 1;
+    if (!behind && Math.abs(v.x) < 0.92 && Math.abs(v.y) < 0.92) arrow.hidden = true;
+    else {
+      let x = behind ? -v.x : v.x, y = behind ? -v.y : v.y;
+      const k = 0.85 / Math.max(Math.abs(x), Math.abs(y), 0.001); x *= k; y *= k;
+      arrow.hidden = false;
+      arrow.style.left = ((x + 1) / 2 * innerWidth) + 'px'; arrow.style.top = ((1 - y) / 2 * innerHeight) + 'px';
+      arrow.style.transform = `translate(-50%,-50%) rotate(${Math.atan2(-y, x)}rad)`;
+    }
+  } else arrow.hidden = true;
   // near a door?
   let near = null;
   for (const id in PLACES) { const d = doorPos(PLACES[id]); if (Math.hypot(d.x - r.position.x, d.z - r.position.z) < 2.6) near = id; }
   if (near !== walk.near) {
     walk.near = near;
     const a = $('action');
-    if (near) { a.hidden = false; a.textContent = { home: 'Go into your home', market: 'Go into the market', park: 'Go into the park', friend: "Go into your friend's house" }[near]; }
+    if (near) { a.hidden = false; a.textContent = ACTION[near]; }
     else a.hidden = true;
   }
 }
@@ -149,4 +174,4 @@ export function enterTown(from) {
   joy.hidden = false;
   walk.near = undefined;
 }
-export function leaveTown() { joy.hidden = true; $('action').hidden = true; walk.target = null; pet.walking = false; }
+export function leaveTown() { $('arrow').hidden = true; joy.hidden = true; $('action').hidden = true; walk.target = null; pet.walking = false; }

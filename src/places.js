@@ -1,5 +1,5 @@
 // The insides of the four places: home, market, park and the friend's house.
-import { THREE, mat, mesh, makeSign, pickable, setRoot, setCam, snapCamera, input, cam, tween, ease, burstHearts } from './scene.js';
+import { THREE, mat, mesh, makeSign, makePlate, pickable, setRoot, setCam, snapCamera, input, cam, tween, ease, burstHearts } from './scene.js';
 import { S, STYLES } from './state.js';
 import { pet, hop, buildAnimal, buildBowl, buildCabbage, buildBall, buildCup, buildBottle, buildCoin, buildTray, buildTree, buildBench, buildFlowers, buildStar } from './models.js';
 
@@ -182,15 +182,65 @@ function buildFriend() {
   return g;
 }
 
-const BUILD = { home: buildHome, market: buildMarket, park: buildPark, friend: buildFriend };
-const SKY = { home: () => STYLES[S.style].sky, market: () => 0xd8f1ff, park: () => 0xbfe6ff, friend: () => 0xd8f1ff };
+// ---------- Coin booth (chapter 2: counting) ----------
+function buildCoinbooth() {
+  const g = room({ wall: 0xfff8e1, wall2: 0xffecb3, floor: 0xd7c4a3, wood: 0xb07a4f, sky: 0xd8f1ff });
+  const t = table(0xb07a4f, 6.4); t.scale.z = 1.4; t.position.set(0, 0, -1.9); g.add(t);
+  const keeper = buildAnimal({ color: 0xc8a27a, belly: 0xfff3e0, ears: 'dog', apron: 0xf2c14e });
+  keeper.position.set(-1.2, 0, -3.6); keeper.rotation.y = 0; keeper.rotation.y = 0.5; g.add(keeper); P.keeper = keeper;
+  const jar = mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.8, 20, 1, true), mat(0xbfe9ff, { transparent: true, opacity: 0.5, side: THREE.DoubleSide }), 2.4, 0, 1.4);
+  jar.position.y = 0.4; g.add(jar); P.jar = jar;
+  return g;
+}
+// Stacks of coins on the table, one per number; tap id 'stack-N'.
+export function addStacks(nums) {
+  const g = P.root, order = [...nums].sort(() => Math.random() - 0.5);
+  order.forEach((n, i) => {
+    const s = new THREE.Group();
+    // coins laid flat in rows of 3, so she can count them
+    for (let k = 0; k < n; k++) { const c = buildCoin(); c.scale.set(0.5, 1, 0.5); c.position.set(((k % 3) - 1) * 0.33, 0, Math.floor(k / 3) * 0.33 - 0.4); s.add(c); }
+    s.add(mesh(new THREE.BoxGeometry(1.05, 0.03, 1.45), mat(0xffffff), 0, -0.01, 0.05, false));
+    s.position.set(-2.4 + i * 1.2, 1.2, -1.9);
+    pick(g, s, 'stack-' + n);
+  });
+}
+
+// ---------- Grandparents' house (chapter 3: family) ----------
+function buildGrandma() {
+  const g = room({ wall: 0xf3e5f5, wall2: 0xe1bee7, floor: 0xa8714a, wood: 0x6b4226, sky: 0xd8f1ff });
+  g.add(mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.04, 48), mat(0xd9534f), 0, 0.02, 0.4, false));
+  const gp = buildAnimal({ color: 0xbdbdbd, belly: 0xffffff, ears: 'dog' }); gp.position.set(-2.6, 0, -2.6); gp.rotation.y = 0.5; g.add(gp);
+  const gm = buildAnimal({ color: 0xeeeeee, belly: 0xffffff, ears: 'cat', apron: 0x8e5a9b }); gm.position.set(2.6, 0, -2.6); gm.rotation.y = -0.5; g.add(gm);
+  P.friend = gm; P.puppy = gp;
+  const pl = buildPlant(); pl.position.set(-4, 0, -4); g.add(pl);
+  return g;
+}
+// ---------- School (chapter 4) ----------
+function buildSchool() {
+  const g = room({ wall: 0xfff3c4, wall2: 0xffe9a8, floor: 0xc9a27a, wood: 0x8d6e63, sky: 0xd8f1ff });
+  g.add(mesh(new THREE.BoxGeometry(7, 2.2, 0.1), mat(0x2f5d4a), 0, 3.0, -4.8, false));
+  g.add(mesh(new THREE.BoxGeometry(7.2, 0.12, 0.2), mat(0x8d6e63), 0, 1.85, -4.75, false));
+  [[-2.4, -0.6], [0, -0.6], [2.4, -0.6], [-2.4, 2.0], [2.4, 2.0]].forEach(([x, z]) => { const d = table(0xd9a066, 1.6); d.scale.set(1, 0.6, 0.7); d.position.set(x, 0, z); g.add(d); });
+  const teacher = buildAnimal({ color: 0x8d6e63, belly: 0xffe0b2, ears: 'cat', apron: 0x3b6fb6 });
+  teacher.position.set(-4, 0, -3.4); teacher.rotation.y = 0.6; g.add(teacher); P.friend = teacher;
+  return g;
+}
+// Character signs on the back wall (or blackboard); tap id 'sign-字'.
+export function addSigns(chars, y = P.id === 'grandma' ? 4.2 : 3.0) {
+  const g = P.root, order = [...chars].sort(() => Math.random() - 0.5);
+  order.forEach((ch, i) => { const s = makePlate(ch, 0.9); s.position.set(-2.6 + i * 1.3, y, -4.7); pick(g, s, 'sign-' + ch); });
+}
+
+const BUILD = { home: buildHome, market: buildMarket, park: buildPark, friend: buildFriend, coinbooth: buildCoinbooth, grandma: buildGrandma, school: buildSchool };
+const SKY = { home: () => STYLES[S.style].sky, park: () => 0xbfe6ff };
 
 // Build a place and put the rabbit in it.
 export function enterPlace(id) {
   for (const k of Object.keys(P)) delete P[k];
   P.id = id; P.obj = {}; P.onPick = null;
   const g = BUILD[id]();
-  setRoot(g, id, SKY[id]());
+  P.root = g;
+  setRoot(g, id, (SKY[id] || (() => 0xd8f1ff))());
   pet.obj.position.set(0, 0, 1.6); pet.obj.rotation.set(0, 0, 0); pet.walking = false;
   g.add(pet.obj);
   cam.target.set(0, 1, -0.5);

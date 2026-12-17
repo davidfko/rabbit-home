@@ -1,30 +1,48 @@
 // Chapter 1 missions, the town flow, free play, practice and the shop.
-import { S, save, CHARS, ORDER, note, recordSkill, mastered } from './state.js';
+import { S, save, CHARS, ORDER, CHAPTERS, note, recordSkill, mastered, schedule, dueChars, today } from './state.js';
 import { $, esc, show, hide, hud, toast, reward, steps, banner, say, learn, write, quiz, speak, preloadEngine, releaseEngine, stickerBook, reportText } from './ui.js';
 import { pet, hop } from './models.js';
-import { P, DECOR, enterPlace, wiggle, hopTo, flyTo, hearts, THREE } from './places.js';
+import { P, DECOR, enterPlace, wiggle, hopTo, flyTo, hearts, THREE, addStacks, addSigns } from './places.js';
 import { PLACES, walk, enterTown, leaveTown } from './town.js';
 import { tween, ease, wait, onFrame } from './scene.js';
 
-export const SEQ = ['home', 'market', 'park', 'friend', 'finale'];
-const placeOf = (m) => (m === 'finale' ? 'home' : m);
+// Chapters 2 onwards: each chapter is two missions of 5 characters in one new place.
+const NUM = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+const PARTS = {
+  coins1: { place: 'coinbooth', ch: 2, title: 'Counting coins (part 1)', chars: ['一', '二', '三', '四', '五'], writes: ['一', '二', '三', '四', '五'], words: ['一二三', '四五'], tap: 'stack' },
+  coins2: { place: 'coinbooth', ch: 2, title: 'Counting coins (part 2)', chars: ['六', '七', '八', '九', '十'], writes: ['六', '七', '八', '九', '十'], words: ['六七八', '九十'], tap: 'stack' },
+  family1: { place: 'grandma', ch: 3, title: 'Visiting Grandma and Grandpa (part 1)', chars: ['爸', '媽', '哥', '姐', '弟'], writes: ['爸', '媽', '哥'], words: ['爸爸媽媽', '哥哥姐姐', '弟弟'], tap: 'sign' },
+  family2: { place: 'grandma', ch: 3, title: 'Visiting Grandma and Grandpa (part 2)', chars: ['妹', '爺', '奶', '人', '他'], writes: ['人', '他', '妹'], words: ['爺爺奶奶', '妹妹', '他人'], tap: 'sign' },
+  school1: { place: 'school', ch: 4, title: 'First day at school (part 1)', chars: ['學', '校', '老', '師', '生'], writes: ['生', '老', '師'], words: ['學校', '老師', '學生'], tap: 'sign' },
+  school2: { place: 'school', ch: 4, title: 'First day at school (part 2)', chars: ['書', '字', '寫', '讀', '課'], writes: ['字', '書', '寫'], words: ['寫字', '讀書', '上課'], tap: 'sign' },
+};
+export const SEQ = ['home', 'market', 'park', 'friend', 'finale', ...Object.keys(PARTS)];
+const placeOf = (m) => (m === 'finale' ? 'home' : PARTS[m] ? PARTS[m].place : m);
 export const nextMission = () => SEQ.find((m) => !S.done[m]) || null;
 // Steering for the speech engine: the words this chapter uses.
 const HINT = '吃菜。買菜。玩球。你好。家。水。錢。';
+const hintFor = (m) => (PARTS[m] ? PARTS[m].words.join('。') + '。' : HINT);
 const TITLES = { home: 'Breakfast time', market: 'Shopping at the market', park: 'Play time in the park', friend: 'Say hello to your friend', finale: 'Home sweet home' };
+for (const k in PARTS) TITLES[k] = PARTS[k].title;
 const PRIZE = { market: 'basket', park: 'ball', friend: 'photo', finale: 'star' };
 export const game = { active: false, where: null };
 const nm = () => esc(S.name || 'your rabbit');
 const nextText = (m) => ({
   home: `Go home and make breakfast for ${nm()}`, market: `Take ${nm()} to the market (買)`, park: `Take ${nm()} to the park to play (玩)`,
   friend: `Visit your friend's house (好)`, finale: `Go back home (家)`,
+  coins1: 'Chapter 2: go to the coin booth (一二三) and learn to count', coins2: 'Go back to the coin booth (一二三) to count to ten',
+  family1: "Chapter 3: visit Grandma and Grandpa's house (爺奶)", family2: "Go back to Grandma and Grandpa's house (爺奶)",
+  school1: 'Chapter 4: go to school (學校)', school2: 'Go back to school (學校) for the next lesson',
 }[m]);
+const PLACE_LABEL = { home: () => `${nm()}'s home`, market: () => 'The market', park: () => 'The park', friend: () => "Your friend's house", coinbooth: () => 'The coin booth', grandma: () => "Grandma and Grandpa's house", school: () => 'The school' };
+const reviewReady = () => S.done.finale && S.reviewed !== today() && dueChars().length > 0;
 
 // ---------- Town ----------
 function townBanner() {
   const m = nextMission();
-  banner(m ? `<b>Next:</b> ${nextText(m)}. Follow the yellow arrow.<small>Walk: joystick or tap the ground. Turn: drag the view.</small>`
-    : `<b>Chapter 1 complete!</b> Visit any place, or practise in Characters.<small>Walk: joystick or tap the ground. Turn: drag the view.</small>`);
+  const rv = reviewReady() ? `<br>⭐ Daily review is ready at home (${Math.min(5, dueChars().length)} characters).` : '';
+  banner(m ? `<b>Next:</b> ${nextText(m)}. Follow the yellow arrow.${rv}<small>Walk: joystick or tap the ground. Turn: drag the view.</small>`
+    : `<b>All chapters done for now!</b> Visit any place, or practise in Characters.${rv}<small>Walk: joystick or tap the ground. Turn: drag the view.</small>`);
 }
 export async function goOutside(from) {
   hide(); $('prompt').hidden = true; steps(null);
@@ -37,7 +55,7 @@ export async function goOutside(from) {
   townBanner();
   note('town ready');
 }
-const canEnter = (id) => { if (id === 'home' || S.done[id]) return true; const m = nextMission(); return m && placeOf(m) === id; };
+const canEnter = (id) => { if (id === 'home' || SEQ.some((k) => S.done[k] && placeOf(k) === id)) return true; const m = nextMission(); return m && placeOf(m) === id; };
 export async function goInside(id) {
   if (!canEnter(id)) { const m = nextMission(); toast(`${PLACES[id].name} is closed for now. ${m ? nextText(m).replace(/<[^>]+>/g, '') + ' first.' : ''}`); return; }
   leaveTown(); banner(null); game.where = id;
@@ -51,10 +69,12 @@ walk.onEnter = goInside;
 // ---------- Free play inside a place ----------
 function freePlay(id) {
   const p = $('prompt');
-  const mid = id;
-  p.innerHTML = `<span>${{ home: `${nm()}'s home`, market: 'The market', park: 'The park', friend: "Your friend's house" }[id]}</span>
-    <button id="again" class="ghost">Play again</button>${id === 'market' ? '<button id="shop" class="ghost">Shop</button>' : ''}<button id="out">Go outside</button>`;
+  const mid = SEQ.filter((k) => S.done[k] && placeOf(k) === id && k !== 'finale').pop() || id;
+  const rv = id === 'home' && reviewReady();
+  p.innerHTML = `<span>${PLACE_LABEL[id]()}</span>${rv ? `<button id="review">⭐ Daily review</button>` : ''}
+    <button id="again" class="ghost">Play again</button>${id === 'market' ? '<button id="shop" class="ghost">Shop</button>' : ''}<button id="out"${rv ? ' class="ghost"' : ''}>Go outside</button>`;
   p.hidden = false;
+  if (rv) $('review').onclick = () => { p.hidden = true; review(); };
   $('again').onclick = () => { p.hidden = true; enterPlace(id); runMission(mid); };
   $('out').onclick = () => goOutside(id);
   if (id === 'market') $('shop').onclick = shop;
@@ -67,7 +87,7 @@ async function runMission(m) {
   $('prompt').hidden = true;
   const first = !S.done[m];
   note(`mission ${m} started${first ? '' : ' (replay)'}`);
-  await MISSIONS[m]();
+  await (MISSIONS[m] ? MISSIONS[m]() : part(m));
   game.active = false; steps(null);
   let extra = '';
   if (first) {
@@ -79,6 +99,11 @@ async function runMission(m) {
   save(); hud();
   note(`mission ${m} complete`);
   if (m === 'finale' && first) return chapterDone();
+  const chap = PARTS[m] && CHAPTERS[PARTS[m].ch - 1];
+  if (first && chap && chap.chars.every((c) => S.chars[c]) && !S.done['chapter' + chap.n]) {
+    S.done['chapter' + chap.n] = true; S.coins += 20; save(); hud(); note(`chapter ${chap.n} complete`);
+    extra += ` Chapter ${chap.n} (${chap.name}) is complete: +20 bonus coins!`;
+  }
   show(`<p class="tag">Mission complete</p><h1>${first ? 'Level ' + S.level + '!' : 'Well done!'}</h1>
     <p class="sub">${esc(TITLES[m])}: done. +${first ? 10 : 5} coins.${extra}</p>
     ${nextMission() ? `<p class="hint"><b>Next:</b> ${nextText(nextMission())}.</p>` : ''}
@@ -246,8 +271,70 @@ async function finale() {
 }
 const MISSIONS = { home: breakfast, market, park, friend, finale };
 
+// ---------- Chapters 2+: one mission = 5 characters ----------
+async function part(m) {
+  const d = PARTS[m], name = S.name || 'your rabbit';
+  const L = ['Learn the 5 characters', 'Listen and choose', 'Read and choose', 'Say the words'], st = (i) => steps(d.title, L, i);
+  if (d.tap === 'stack') addStacks(d.chars.map((c) => NUM[c])); else addSigns(d.chars);
+  await hopTo(-2.8, 2.0, 500); pet.obj.rotation.y = 0.4; // step aside so the table and signs are clear
+  const ids = d.chars.map((c) => (d.tap === 'stack' ? 'stack-' + NUM[c] : 'sign-' + c));
+  st(0);
+  for (const ch of d.chars) {
+    await learn(ch);
+    if (d.writes.includes(ch)) { await write(ch, `Write ${ch} (${CHARS[ch].en})`); reward(2, 'Nice writing!'); }
+    const right = d.tap === 'stack' ? 'stack-' + NUM[ch] : 'sign-' + ch;
+    await tapTask({
+      text: d.tap === 'stack' ? `Tap the stack with ${ch} coins.` : `Tap the sign that means "${CHARS[ch].en}".`,
+      ids, right, ch, skill: 'read', spin: false,
+      wrong: (id) => (d.tap === 'stack' ? `That stack has ${id.split('-')[1]} coins. Count again.` : `That sign says ${id.slice(5)} (${CHARS[id.slice(5)].py}). Look again.`),
+    });
+    const o = P.obj[right]; hearts(o, 0.6);
+    if (d.tap === 'stack') { await flyTo(o, P.jar.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 700, 1); o.parent.remove(o); }
+    reward(2, `You can read ${ch}!`);
+  }
+  st(1);
+  for (const ch of d.chars) await quiz(ch, 'listen', others(ch, d.chars));
+  reward(3, 'Good listening!');
+  st(2);
+  for (const ch of d.writes) await quiz(ch, 'read', others(ch, d.chars));
+  reward(3, 'Good reading!');
+  st(3);
+  for (const w of d.words) {
+    const ok = await speak(w, `Say ${w}`, hintFor(m));
+    if (ok) reward(3, `${name} heard you!`);
+  }
+  if (P.friend) hearts(P.friend, 2.4);
+  hop(); hearts(pet.obj); st(4); await wait(800);
+}
+
+// ---------- Daily review at home ----------
+async function review() {
+  const SK = ['read', 'listen', 'write', 'speak'];
+  const due = dueChars().sort((a, b) => missing(b) - missing(a)).slice(0, 5);
+  game.active = true; note(`daily review: ${due.join('')}`);
+  steps('Daily review', due.map((c) => c), 0);
+  let right = 0;
+  for (let i = 0; i < due.length; i++) {
+    const ch = due[i], has = (k) => S.chars[ch] && S.chars[ch][k] && S.chars[ch][k].length;
+    const skill = SK.find((k) => !has(k)) || SK[(i + new Date().getDate()) % 3];
+    let ok;
+    if (skill === 'write') ok = (await write(ch, `Review: write ${ch} (${CHARS[ch].en})`)) <= 3;
+    else if (skill === 'speak') { preloadEngine(); ok = await speak(speakWord(ch), `Review: say ${speakWord(ch)}`, HINT); }
+    else ok = (await quiz(ch, skill, others(ch, ORDER.filter((c) => S.chars[c])))) === 1;
+    schedule(ch, ok); if (ok) right++;
+    steps('Daily review', due, i + 1);
+  }
+  S.reviewed = today(); S.coins += 3 * right + 5; save(); hud();
+  game.active = false; steps(null);
+  note(`daily review done: ${right} of ${due.length} right`);
+  show(`<p class="tag">Daily review</p><h1>${right} of ${due.length}!</h1><p class="sub">+${3 * right + 5} coins. Characters you got right come back later; the others come back tomorrow.</p><div class="row"><button id="ok">OK</button></div>`);
+  $('ok').onclick = () => { hide(); freePlay('home'); };
+}
+const missing = (ch) => ['read', 'listen', 'write', 'speak'].filter((k) => !(S.chars[ch] && S.chars[ch][k] && S.chars[ch][k].length)).length;
+
 // ---------- Practice from the character book ----------
 const SPEAK_WORD = { '水': '水', '菜': '吃菜', '吃': '吃菜', '買': '買菜', '錢': '錢', '球': '玩球', '玩': '玩球', '你': '你好', '好': '你好', '家': '家' };
+const speakWord = (ch) => SPEAK_WORD[ch] || (Object.values(PARTS).flatMap((p) => p.words).find((w) => w.includes(ch))) || ch;
 const SKILLS = [['read', 'Read'], ['write', 'Write'], ['listen', 'Listen'], ['speak', 'Speak']];
 export function openBook() {
   if (game.active) { stickerBook(null, 'You can practise after this mission.'); return; }
@@ -265,7 +352,7 @@ function practice(ch) {
     const k = b.dataset.k, seen = ORDER.filter((x) => S.chars[x]);
     game.active = true;
     if (k === 'write') await write(ch, `Practise writing ${ch}`);
-    else if (k === 'speak') { const word = SPEAK_WORD[ch]; preloadEngine(); const ok = await speak(word, `Practise saying ${word}`, HINT); if (!ok) { game.active = false; return practice(ch); } }
+    else if (k === 'speak') { const word = speakWord(ch); preloadEngine(); const ok = await speak(word, `Practise saying ${word}`, HINT); if (!ok) { game.active = false; return practice(ch); } }
     else await quiz(ch, k, others(ch, seen.length >= 3 ? seen : ORDER));
     game.active = false;
     reward(2, 'Practice done!');

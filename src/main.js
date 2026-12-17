@@ -1,6 +1,6 @@
 // Rabbit Home, Phase 1: start-up, the settings card and the top buttons.
 import { startLoop, onFrame, snapCamera, input, cam, camera } from './scene.js';
-import { S, save, STYLES, FURS, report } from './state.js';
+import { S, save, STYLES, FURS, report, CHARS } from './state.js';
 import { buildRabbit, pet, animatePet } from './models.js';
 import { $, esc, show, hide, hud, isOpen, toast, say, pickVoice, preloadEngine } from './ui.js';
 import { engineInfo } from './whisper.js';
@@ -67,4 +67,4 @@ else goOutside('home');
 
 
 // Hook for automated checks only (add ?test to the address).
-if (/[?&]test\b/.test(location.search)) window.__t = { P, pet, walk, S, input, cam, camera, game, goInside, goOutside };
+if (/[?&]test\b/.test(location.search)) window.__t = { CHARS, P, pet, walk, S, input, cam, camera, game, goInside, goOutside };
