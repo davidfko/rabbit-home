@@ -5,7 +5,7 @@ import dChi from './data/吃.json';
 import dCai from './data/菜.json';
 
 {
-const VERSION = '0.6';
+const VERSION = '0.7';
 const STROKES = { '水': dShui, '吃': dChi, '菜': dCai };
 
 // ---------- Characters taught in this mission ----------
@@ -54,6 +54,14 @@ function pickVoice() {
   report.voice = voice ? voice.name + ' (' + voice.lang + ')' : (vs.length ? 'no Chinese voice found' : 'voices still loading');
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+// iPad Safari lets the microphone work only once per page load, and not after the page has spoken.
+// So before each listen we reload the page (keeping progress) if audio was already used.
+let audioDirty = false;
+function freshReload(mode) {
+  S.resume = { mode, report }; save();
+  try { speechSynthesis.cancel(); } catch {}
+  location.reload();
+}
 function speak(text) {
   if (!('speechSynthesis' in window)) return;
   try {
@@ -62,6 +70,7 @@ function speak(text) {
     u.lang = voice ? voice.lang : 'zh-CN';
     if (voice) u.voice = voice;
     u.rate = 0.75;
+    audioDirty = true;
     speechSynthesis.speak(u);
   } catch {}
 }
@@ -384,10 +393,10 @@ function listenStep(done) {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const CHI = ['吃', '持', '池', '赤', '痴', '迟', '尺', '七', '期'];
 const CAI = ['菜', '彩', '才', '财', '蔡', '采', '材', '踩', '猜'];
-function speakCard(done) {
+function speakCard(done, note) {
   let tries = 0;
   show(`<h2>Tell ${esc(S.name)} to eat</h2><div class="big small">吃菜</div><div class="py">chī cài</div>
-    <p class="sub">Tap the microphone, then say it clearly.</p>
+    <p class="sub">${note || 'Tap the microphone, then say it clearly.'}</p>
     <div class="row"><button id="hear" class="ghost">Hear it first</button><button id="mic" class="mic">Tap and speak</button></div>
     <p id="smsg" class="sub"></p>
     <div id="tips" class="hint" hidden><b>If the microphone will not listen:</b><br>1. Close other apps that use the microphone (FaceTime, calls, voice memos).<br>2. iPad Settings &gt; Apps &gt; Safari &gt; Microphone: choose Ask or Allow.<br>3. iPad Settings &gt; Apple Intelligence &amp; Siri: Siri must be on.<br>4. Try opening the game in a normal Safari tab instead of from the Home Screen.</div>
@@ -475,9 +484,11 @@ function speakCard(done) {
       $('kb').hidden = false;
     };
     rec.onend = () => { if (ended) return; ended = true; clearTimeout(watchdog); clearTimeout(hard); clearTimeout(quiet); if (got && !passed) judge(lastAlts, true); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
+    audioDirty = true;
     try { rec.start(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('mic').disabled = false; }
   };
   $('mic').onclick = () => {
+    if (audioDirty) { $('mic').disabled = true; $('smsg').textContent = 'Getting the microphone ready...'; freshReload('speak'); return; }
     try { speechSynthesis.cancel(); } catch {}
     if (primeMic && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       // Opening the microphone directly first switches the iPad's audio from "play" to "record".
@@ -519,16 +530,24 @@ function finish() {
   $('again').onclick = () => { hide(); startMission(); };
 }
 
+async function afterSpeak(ok) {
+  if (ok) reward(5, S.name + ' heard you!');
+  await eat(); finish();
+}
+function resumeSpeak() {
+  buildWorld(); onPick = null; hud();
+  const w = bowl.userData.water; w.visible = true; w.scale.set(1, 1, 1); bowlSign.visible = true;
+  const cab = items.find((x) => x.userData.id === 'cabbage'); cab.position.copy(tray.position).add(new THREE.Vector3(0, 0.08, 0)); traySign.visible = true;
+  step = 5; renderMission();
+  speakCard(afterSpeak, '<b>Microphone ready.</b> Tap it and say 吃菜.');
+}
 function startMission() {
   buildWorld(); step = 0; onPick = null; renderMission(); hud();
   learnCard('水', () => writeCard('水', async () => {
     step++; renderMission(); await fillBowl();
     learnCard('菜', () => listenStep(() => {
       step++; renderMission();
-      learnCard('吃', () => speakCard(async (ok) => {
-        if (ok) reward(5, S.name + ' heard you!');
-        await eat(); finish();
-      }));
+      learnCard('吃', () => speakCard(afterSpeak));
     }));
   }));
 }
@@ -542,6 +561,7 @@ function welcome() {
     <label>Home style</label><div class="swatches">${opt('style', STYLES, S.style, (v) => v.wall)}</div>
     <div class="row"><button id="mtest" class="ghost">Test microphone</button><button id="go">Start the mission</button></div><p id="wm" class="sub"></p>`);
   $('mtest').onclick = () => {
+    if (audioDirty) { $('wm').textContent = 'Getting the microphone ready...'; freshReload('mictest'); return; }
     if (!SR) { $('wm').textContent = 'Speech recognition is not available in this browser.'; report.micTest = 'not available'; return; }
     let rec; try { rec = new SR(); } catch (e) { $('wm').textContent = 'Could not start: ' + e.message; return; }
     rec.lang = 'zh-CN'; rec.interimResults = true; let done = false, h = '';
@@ -552,6 +572,7 @@ function welcome() {
     rec.onresult = (e) => { h = Array.from(e.results).map((r) => r[0].transcript).join(''); $('wm').textContent = 'Hearing: ' + h; };
     rec.onend = () => { if (done) return; done = true; clearTimeout(t); report.micTest = h ? 'worked, heard ' + h : 'ended with no words'; $('wm').textContent = h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words heard.'; };
     rec.onerror = (e) => { done = true; clearTimeout(t); report.micTest = 'error: ' + e.error; $('wm').textContent = 'Mic test error: ' + e.error; };
+    audioDirty = true;
     try { rec.start(); } catch (e) { report.micTest = 'could not start: ' + e.message; }
   };
   card.querySelectorAll('.swatch').forEach((b) => b.onclick = () => {
@@ -570,5 +591,9 @@ $('settings').onclick = () => welcome();
 
 resize(); buildWorld(); hud();
 requestAnimationFrame(loop);
-if (S.name) startMission(); else welcome();
+const resume = S.resume; delete S.resume; save();
+if (resume && resume.report) Object.assign(report, resume.report);
+if (resume && resume.mode === 'speak' && S.name) resumeSpeak();
+else if (resume && resume.mode === 'mictest') { welcome(); $('wm').textContent = 'Microphone ready. Tap Test microphone again.'; }
+else if (S.name) startMission(); else welcome();
 }
