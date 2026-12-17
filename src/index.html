@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rabbit Home">
+<title>Rabbit Home</title>
+<meta name="claude:search" content="A 3D pet game where a player names a rabbit, decorates its room and completes a breakfast mission by learning Traditional Chinese characters. The player writes 水 with stroke-order checking, hears Putonghua audio, taps the right food, and speaks 吃菜 aloud. Bright low-poly room with a rabbit, bowl and table, with rounded cards over the scene.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light;--ink:#2d1b4e;--accent:#3f8f52;--card:#fffdf7;--han:"PingFang TC","Noto Sans TC","Heiti TC","Microsoft JhengHei",sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#cfe8d0;color:var(--ink);font:17px/1.45 Fredoka,"Avenir Next",system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#scene{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#hud{position:fixed;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}
+#hud span,#hud button{pointer-events:auto;background:var(--card);color:var(--ink);border-radius:999px;padding:8px 16px;font-weight:600;box-shadow:0 3px 0 rgba(45,27,78,.18)}
+#petname{font-size:20px}
+#level{background:var(--accent)!important;color:#fff}
+#hud .gap{flex:1;background:none!important;box-shadow:none!important;padding:0!important}
+#mission{position:fixed;left:12px;bottom:max(12px,env(safe-area-inset-bottom));background:var(--card);border-radius:22px;padding:14px 18px;max-width:300px;box-shadow:0 4px 0 rgba(45,27,78,.18);font-size:15px}
+#mission b{font-size:17px}
+#mission ol{margin:6px 0 0;padding-left:22px}
+#mission li{opacity:.5}
+#mission li.now{opacity:1;font-weight:600;color:var(--accent)}
+#mission li.done{opacity:.7;text-decoration:line-through}
+#prompt{position:fixed;left:50%;top:76px;transform:translateX(-50%);background:var(--card);border-radius:999px;padding:8px 8px 8px 20px;display:flex;gap:12px;align-items:center;box-shadow:0 4px 0 rgba(45,27,78,.18);max-width:calc(100% - 24px);font-weight:500}
+#prompt[hidden],#overlay[hidden]{display:none}
+#overlay{position:fixed;inset:0;background:rgba(45,27,78,.35);display:grid;place-items:center;padding:16px;overflow:auto}
+#card{background:var(--card);border-radius:28px;padding:26px 28px;width:min(520px,100%);box-shadow:0 8px 0 rgba(45,27,78,.25);text-align:center;max-height:calc(100dvh - 32px);overflow:auto}
+h1{font-size:34px;line-height:1.1;margin:0 0 6px}
+h2{font-size:26px;line-height:1.15;margin:0 0 6px}
+h3{font-size:18px;margin:18px 0 6px}
+.sub{margin:4px 0 12px;opacity:.8}
+.big{font:500 150px/1.1 var(--han);margin:4px 0}
+.big.small{font-size:84px}
+.py,.hint,#prompt,#toast{font-family:"Avenir Next",-apple-system,system-ui,sans-serif}
+.py{font-size:30px;font-weight:600;color:var(--accent)}
+.en{font-size:19px;opacity:.75}
+.hint{background:#f1ecf8;border-radius:16px;padding:10px 14px;font-size:15px;text-align:left}
+.row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+button{font:inherit;font-weight:600;border:0;border-radius:999px;padding:12px 22px;min-height:48px;background:var(--accent);color:#fff;cursor:pointer;box-shadow:0 3px 0 rgba(0,0,0,.2)}
+button:active{transform:translateY(2px);box-shadow:none}
+button:disabled{opacity:.5}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+button.ghost{background:#efe9f7;color:var(--ink)}
+button.link{background:none;color:var(--ink);box-shadow:none;text-decoration:underline;font-weight:500;opacity:.7}
+button.mic{font-size:19px;padding:14px 28px}
+#prompt button{min-height:40px;padding:8px 16px}
+label{display:block;text-align:left;font-weight:600;margin:14px 0 6px}
+input{font:inherit;font-size:20px;width:100%;padding:12px 16px;border-radius:16px;border:2px solid #d9cfe8;background:#fff;color:var(--ink);-webkit-user-select:text;user-select:text}
+input:focus{outline:none;border-color:var(--accent)}
+.swatches{display:flex;gap:8px;flex-wrap:wrap}
+.swatch{background:#efe9f7;color:var(--ink);display:flex;gap:8px;align-items:center;padding:8px 16px 8px 8px}
+.swatch i{width:30px;height:30px;border-radius:50%;border:2px solid rgba(45,27,78,.25)}
+.swatch.on{background:var(--ink);color:#fff}
+#pad{margin:8px auto;position:relative;background:#fff;border-radius:18px;border:2px solid #e4dcef;touch-action:none}
+#pad svg{position:absolute;inset:0}
+#pad svg.grid line{stroke:#eee6f4;stroke-width:2;stroke-dasharray:6 6}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid #ece4f3;vertical-align:top}
+th{white-space:nowrap}
+#toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,120px);background:var(--ink);color:#fff;border-radius:999px;padding:12px 22px;font-weight:600;transition:transform .3s;pointer-events:none;white-space:nowrap}
+#toast.on{transform:translate(-50%,0)}
+@media(max-width:700px){#mission{display:none}.big{font-size:110px}}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="hud"><span id="petname">Your rabbit</span><span id="level">Level 1</span><span id="coins">0 coins</span><span class="gap"></span><button id="settings">Rabbit and home</button></div>
+<div id="mission"></div>
+<div id="prompt" hidden></div>
+<div id="toast"></div>
+<div id="overlay" hidden><div id="card"></div></div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>
