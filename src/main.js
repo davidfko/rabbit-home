@@ -5,7 +5,7 @@ import dChi from './data/吃.json';
 import dCai from './data/菜.json';
 
 {
-const VERSION = '0.7';
+const VERSION = '0.8';
 const STROKES = { '水': dShui, '吃': dChi, '菜': dCai };
 
 // ---------- Characters taught in this mission ----------
@@ -39,6 +39,7 @@ function show(html) { card.innerHTML = html; overlay.hidden = false; }
 function hide() { overlay.hidden = true; card.innerHTML = ''; }
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2200); }
 function hud() {
+  $('ver').textContent = 'v' + VERSION;
   $('petname').textContent = S.name || 'Your rabbit';
   $('level').textContent = 'Level ' + S.level;
   $('coins').textContent = S.coins + ' coins';
