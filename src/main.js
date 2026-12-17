@@ -5,7 +5,7 @@ import dChi from './data/吃.json';
 import dCai from './data/菜.json';
 
 {
-const VERSION = '0.8';
+const VERSION = '0.9';
 const STROKES = { '水': dShui, '吃': dChi, '菜': dCai };
 
 // ---------- Characters taught in this mission ----------
@@ -62,6 +62,19 @@ function freshReload(mode) {
   S.resume = { mode, report }; save();
   try { speechSynthesis.cancel(); } catch {}
   location.reload();
+}
+// Workaround for WebKit bug 321436 (iOS 27): play a short spoken cue, start listening
+// right after it ends, and let the session end on its own (never stop or abort it).
+function speakThen(text, cb) {
+  let fired = false; const go = () => { if (!fired) { fired = true; cb(); } };
+  if (!('speechSynthesis' in window)) return go();
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = voice ? voice.lang : 'zh-CN'; if (voice) u.voice = voice; u.rate = 0.75;
+    u.onend = go; u.onerror = go;
+    speechSynthesis.speak(u);
+    setTimeout(go, 4000);
+  } catch { go(); }
 }
 function speak(text) {
   if (!('speechSynthesis' in window)) return;
@@ -392,7 +405,7 @@ function listenStep(done) {
 
 // ---------- Speaking check ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const CHI = ['吃', '持', '池', '赤', '痴', '迟', '尺', '七', '期'];
+const CHI = ['吃', '持', '池', '赤', '痴', '迟', '尺'];
 const CAI = ['菜', '彩', '才', '财', '蔡', '采', '材', '踩', '猜'];
 function speakCard(done, note) {
   let tries = 0;
@@ -417,7 +430,6 @@ function speakCard(done, note) {
   $('hear').onclick = () => speak('吃菜');
   $('skip').onclick = () => { if (report.speaking === 'not tried') report.speaking = 'skipped without trying'; else if (!/^passed/.test(report.speaking)) report.speaking += ', then skipped'; hide(); done(false); };
   if (!SR) { $('kb').hidden = false; report.speaking = 'not available in this browser'; $('smsg').textContent = 'Speech recognition is not available here. You can skip for today.'; $('mic').disabled = true; return; }
-  let primeMic = false; // after an audio-capture error, wake the microphone first
   const errors = [];
   const listen = () => {
     let rec;
@@ -425,9 +437,8 @@ function speakCard(done, note) {
     rec.lang = 'zh-CN'; rec.interimResults = true; rec.maxAlternatives = 5; rec.continuous = false;
     let got = false, ended = false, anyEvent = false, passed = false, lastAlts = [];
     if (!errors.length) report.speaking = 'listening started, no reply';
-    $('mic').disabled = true; $('mic').textContent = 'Listening...'; $('smsg').textContent = 'Say 吃菜 now.';
+    $('mic').disabled = true; $('mic').textContent = 'Listening...'; $('smsg').textContent = 'Your turn: say 吃菜 now.';
     ['onaudiostart', 'onsoundstart', 'onspeechstart'].forEach((k) => { rec[k] = () => { anyEvent = true; }; });
-    // iPad Safari often keeps listening and only gives words once told to stop, so we stop it ourselves.
     const judge = (alts, final) => {
       if (passed || !alts.length) return;
       lastAlts = alts; got = true; report.heard = alts.join(' / ');
@@ -436,7 +447,6 @@ function speakCard(done, note) {
         passed = true; tries++;
         report.speaking = `passed on try ${tries}` + (errors.length ? ' (earlier: ' + errors.join(', ') + ')' : '');
         $('smsg').textContent = `I heard "${alts[0]}". ${S.name} understood you!`;
-        try { rec.stop(); } catch {}
         setTimeout(() => { hide(); done(true); }, 1200);
       } else if (final) {
         tries++;
@@ -447,57 +457,41 @@ function speakCard(done, note) {
         $('smsg').textContent = `Hearing: ${alts[0]}`;
       }
     };
-    let quiet;
-    rec.onspeechend = () => { try { rec.stop(); } catch {} };
-    const watchdog = setTimeout(() => { if (!ended) { try { rec.stop(); } catch {} } }, 7000);
+    // If Safari goes silent, give the button back but do not stop the session (stopping makes later ones deaf).
     const hard = setTimeout(() => {
-      if (ended) return;
-      try { rec.abort(); } catch {}
+      if (ended || passed) return;
       ended = true;
       if (!got) {
-        errors.push(anyEvent ? 'heard sound but no words' : 'microphone never started');
+        errors.push(anyEvent ? 'mic on but no words' : 'microphone never started');
         report.speaking = 'error: ' + errors.join(', ');
-        primeMic = !anyEvent;
         $('smsg').textContent = 'I could not make out any words. Tap again, or use the keyboard microphone below.';
         $('tips').hidden = false; $('kb').hidden = false;
-      } else if (!passed) judge(lastAlts, true);
+      } else judge(lastAlts, true);
       $('mic').disabled = false; $('mic').textContent = 'Tap and speak';
-    }, 10000);
+    }, 12000);
     rec.onresult = (e) => {
       const alts = [];
       for (let i = 0; i < e.results[e.results.length - 1].length; i++) {
         alts.push(Array.from(e.results).map((r) => (r[i] || r[0]).transcript).join('').replace(/[\s。，,.!！?？]/g, ''));
       }
-      const final = e.results[e.results.length - 1].isFinal;
-      judge(alts.filter(Boolean), final);
-      clearTimeout(quiet);
-      if (!passed) quiet = setTimeout(() => { try { rec.stop(); } catch {} }, 1500);
+      judge(alts.filter(Boolean), e.results[e.results.length - 1].isFinal);
     };
     rec.onerror = (e) => {
       errors.push(e.error);
       report.speaking = 'error: ' + errors.join(', ');
       let why = 'Speech check error: ' + e.error + '. Tap to try again.';
-      if (e.error === 'audio-capture') { primeMic = true; why = 'The microphone did not pick up sound. Tap the button again. If it still fails, see the tips below.'; $('tips').hidden = false; }
-      else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { why = 'The microphone or Siri is blocked. See the tips below.'; $('tips').hidden = false; }
-      else if (e.error === 'no-speech') why = 'I did not hear anything. Try again a little louder.';
-      else if (e.error === 'aborted') why = 'I stopped listening. Tap to try again.';
-      $('smsg').textContent = why;
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { why = 'The microphone or Siri is blocked. See the tips below.'; $('tips').hidden = false; }
+      else if (e.error === 'no-speech' || e.error === 'aborted') why = 'I did not hear anything. Tap and try again a little louder.';
+      else if (e.error === 'audio-capture') { why = 'The microphone did not pick up sound. Tap again, or see the tips below.'; $('tips').hidden = false; }
+      if (!passed) $('smsg').textContent = why;
       $('kb').hidden = false;
     };
-    rec.onend = () => { if (ended) return; ended = true; clearTimeout(watchdog); clearTimeout(hard); clearTimeout(quiet); if (got && !passed) judge(lastAlts, true); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
-    audioDirty = true;
+    rec.onend = () => { clearTimeout(hard); if (ended) return; ended = true; if (got && !passed) judge(lastAlts, true); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
     try { rec.start(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('mic').disabled = false; }
   };
   $('mic').onclick = () => {
-    if (audioDirty) { $('mic').disabled = true; $('smsg').textContent = 'Getting the microphone ready...'; freshReload('speak'); return; }
-    try { speechSynthesis.cancel(); } catch {}
-    if (primeMic && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      // Opening the microphone directly first switches the iPad's audio from "play" to "record".
-      $('mic').disabled = true; $('smsg').textContent = 'Waking up the microphone...';
-      navigator.mediaDevices.getUserMedia({ audio: true }).then((st) => { st.getTracks().forEach((t) => t.stop()); setTimeout(listen, 300); }, (e) => { errors.push('mic ' + e.name); report.speaking = 'error: ' + errors.join(', '); $('mic').disabled = false; $('smsg').textContent = 'The microphone is blocked. See the tips below.'; $('tips').hidden = false; });
-      return;
-    }
-    listen();
+    $('mic').disabled = true; $('smsg').textContent = 'Listen first...';
+    speakThen('吃菜', listen);
   };
 }
 
@@ -562,19 +556,21 @@ function welcome() {
     <label>Home style</label><div class="swatches">${opt('style', STYLES, S.style, (v) => v.wall)}</div>
     <div class="row"><button id="mtest" class="ghost">Test microphone</button><button id="go">Start the mission</button></div><p id="wm" class="sub"></p>`);
   $('mtest').onclick = () => {
-    if (audioDirty) { $('wm').textContent = 'Getting the microphone ready...'; freshReload('mictest'); return; }
     if (!SR) { $('wm').textContent = 'Speech recognition is not available in this browser.'; report.micTest = 'not available'; return; }
-    let rec; try { rec = new SR(); } catch (e) { $('wm').textContent = 'Could not start: ' + e.message; return; }
-    rec.lang = 'zh-CN'; rec.interimResults = true; let done = false, h = '';
-    rec.onspeechend = () => { try { rec.stop(); } catch {} };
-    $('wm').textContent = 'Listening... say 你好 (nǐ hǎo)';
-    setTimeout(() => { if (!done) { try { rec.stop(); } catch {} } }, 5000);
-    const t = setTimeout(() => { if (!done) { done = true; try { rec.abort(); } catch {} report.micTest = h ? 'worked, heard ' + h : 'no words after 8 seconds'; $('wm').textContent = h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words after 8 seconds.'; } }, 8000);
-    rec.onresult = (e) => { h = Array.from(e.results).map((r) => r[0].transcript).join(''); $('wm').textContent = 'Hearing: ' + h; };
-    rec.onend = () => { if (done) return; done = true; clearTimeout(t); report.micTest = h ? 'worked, heard ' + h : 'ended with no words'; $('wm').textContent = h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words heard.'; };
-    rec.onerror = (e) => { done = true; clearTimeout(t); report.micTest = 'error: ' + e.error; $('wm').textContent = 'Mic test error: ' + e.error; };
-    audioDirty = true;
-    try { rec.start(); } catch (e) { report.micTest = 'could not start: ' + e.message; }
+    const n = (report.micTests = (report.micTests || 0) + 1);
+    const note = (r) => { report.micTest = (report.micTest && report.micTest !== 'not run' && n > 1 ? report.micTest + '; ' : '') + '#' + n + ' ' + r; };
+    $('mtest').disabled = true; $('wm').textContent = 'Listen first...';
+    speakThen('你好', () => {
+      let rec; try { rec = new SR(); } catch (e) { $('wm').textContent = 'Could not start: ' + e.message; $('mtest').disabled = false; return; }
+      rec.lang = 'zh-CN'; rec.interimResults = true; rec.continuous = false; let done = false, h = '';
+      $('wm').textContent = 'Your turn: say 你好 (nǐ hǎo)';
+      const fin = (r, msg) => { if (done) return; done = true; note(r); $('wm').textContent = msg; $('mtest').disabled = false; };
+      const t = setTimeout(() => fin(h ? 'worked, heard ' + h : 'no words after 12 s', h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words heard.'), 12000);
+      rec.onresult = (e) => { h = Array.from(e.results).map((r) => r[0].transcript).join(''); $('wm').textContent = 'Hearing: ' + h; };
+      rec.onend = () => { clearTimeout(t); fin(h ? 'worked, heard ' + h : 'ended with no words', h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words heard.'); };
+      rec.onerror = (e) => { clearTimeout(t); fin('error: ' + e.error, 'Mic test error: ' + e.error); };
+      try { rec.start(); } catch (e) { fin('could not start: ' + e.message, 'Could not start.'); }
+    });
   };
   card.querySelectorAll('.swatch').forEach((b) => b.onclick = () => {
     S[b.dataset.g] = b.dataset.k;
