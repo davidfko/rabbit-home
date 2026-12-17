@@ -5,7 +5,7 @@ import dChi from './data/吃.json';
 import dCai from './data/菜.json';
 
 {
-const VERSION = '0.4';
+const VERSION = '0.5';
 const STROKES = { '水': dShui, '吃': dChi, '菜': dCai };
 
 // ---------- Characters taught in this mission ----------
@@ -412,38 +412,56 @@ function speakCard(done) {
   const listen = () => {
     let rec;
     try { rec = new SR(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('smsg').textContent = 'The microphone could not start.'; return; }
-    rec.lang = 'zh-CN'; rec.interimResults = false; rec.maxAlternatives = 5; rec.continuous = false;
-    let got = false, ended = false, anyEvent = false;
+    rec.lang = 'zh-CN'; rec.interimResults = true; rec.maxAlternatives = 5; rec.continuous = false;
+    let got = false, ended = false, anyEvent = false, passed = false, lastAlts = [];
     if (!errors.length) report.speaking = 'listening started, no reply';
     $('mic').disabled = true; $('mic').textContent = 'Listening...'; $('smsg').textContent = 'Say 吃菜 now.';
     ['onaudiostart', 'onsoundstart', 'onspeechstart'].forEach((k) => { rec[k] = () => { anyEvent = true; }; });
-    const watchdog = setTimeout(() => {
+    // iPad Safari often keeps listening and only gives words once told to stop, so we stop it ourselves.
+    const judge = (alts, final) => {
+      if (passed || !alts.length) return;
+      lastAlts = alts; got = true; report.heard = alts.join(' / ');
+      const ok = alts.some((a) => a.includes('吃菜') || (CHI.some((c) => a.includes(c)) && CAI.some((c) => a.includes(c))));
+      if (ok) {
+        passed = true; tries++;
+        report.speaking = `passed on try ${tries}` + (errors.length ? ' (earlier: ' + errors.join(', ') + ')' : '');
+        $('smsg').textContent = `I heard "${alts[0]}". ${S.name} understood you!`;
+        try { rec.stop(); } catch {}
+        setTimeout(() => { hide(); done(true); }, 1200);
+      } else if (final) {
+        tries++;
+        const half = alts.some((a) => CHI.some((c) => a.includes(c)) || CAI.some((c) => a.includes(c)));
+        $('smsg').textContent = half ? `I heard "${alts[0]}". Say both words: chī cài.` : `I heard "${alts[0]}". Listen and try again.`;
+        report.speaking = `not matched yet (${tries} tries)`;
+      } else {
+        $('smsg').textContent = `Hearing: ${alts[0]}`;
+      }
+    };
+    let quiet;
+    rec.onspeechend = () => { try { rec.stop(); } catch {} };
+    const watchdog = setTimeout(() => { if (!ended) { try { rec.stop(); } catch {} } }, 7000);
+    const hard = setTimeout(() => {
       if (ended) return;
       try { rec.abort(); } catch {}
+      ended = true;
       if (!got) {
         errors.push(anyEvent ? 'heard sound but no words' : 'microphone never started');
         report.speaking = 'error: ' + errors.join(', ');
-        primeMic = true; ended = true;
-        $('mic').disabled = false; $('mic').textContent = 'Tap and speak';
-        $('smsg').textContent = 'The microphone did not respond. Tap again, or use the keyboard microphone below.';
+        primeMic = !anyEvent;
+        $('smsg').textContent = 'I could not make out any words. Tap again, or use the keyboard microphone below.';
         $('tips').hidden = false; $('kb').hidden = false;
-      }
-    }, 8000);
+      } else if (!passed) judge(lastAlts, true);
+      $('mic').disabled = false; $('mic').textContent = 'Tap and speak';
+    }, 10000);
     rec.onresult = (e) => {
-      got = true;
-      const alts = Array.from(e.results[0]).map((a) => a.transcript.replace(/[\s。，,.!！?？]/g, ''));
-      report.heard = alts.join(' / ');
-      tries++;
-      const ok = alts.some((a) => a.includes('吃菜') || (CHI.some((c) => a.includes(c)) && CAI.some((c) => a.includes(c))));
-      if (ok) {
-        report.speaking = `passed on try ${tries}`;
-        $('smsg').textContent = `I heard "${alts[0]}". ${S.name} understood you!`;
-        setTimeout(() => { hide(); done(true); }, 1200);
-      } else {
-        const half = alts.some((a) => CHI.some((c) => a.includes(c)) || CAI.some((c) => a.includes(c)));
-        $('smsg').textContent = half ? `I heard "${alts[0]}". Say both words: chī cài.` : `I heard "${alts[0] || 'nothing'}". Listen and try again.`;
-        report.speaking = `not matched yet (${tries} tries)`;
+      const alts = [];
+      for (let i = 0; i < e.results[e.results.length - 1].length; i++) {
+        alts.push(Array.from(e.results).map((r) => (r[i] || r[0]).transcript).join('').replace(/[\s。，,.!！?？]/g, ''));
       }
+      const final = e.results[e.results.length - 1].isFinal;
+      judge(alts.filter(Boolean), final);
+      clearTimeout(quiet);
+      if (!passed) quiet = setTimeout(() => { try { rec.stop(); } catch {} }, 1500);
     };
     rec.onerror = (e) => {
       errors.push(e.error);
@@ -456,7 +474,7 @@ function speakCard(done) {
       $('smsg').textContent = why;
       $('kb').hidden = false;
     };
-    rec.onend = () => { if (ended) return; ended = true; clearTimeout(watchdog); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
+    rec.onend = () => { if (ended) return; ended = true; clearTimeout(watchdog); clearTimeout(hard); clearTimeout(quiet); if (got && !passed) judge(lastAlts, true); $('mic').disabled = false; $('mic').textContent = got ? 'Try again' : 'Tap and speak'; };
     try { rec.start(); } catch (e) { report.speaking = 'could not start: ' + e.message; $('mic').disabled = false; }
   };
   $('mic').onclick = () => {
@@ -526,10 +544,13 @@ function welcome() {
   $('mtest').onclick = () => {
     if (!SR) { $('wm').textContent = 'Speech recognition is not available in this browser.'; report.micTest = 'not available'; return; }
     let rec; try { rec = new SR(); } catch (e) { $('wm').textContent = 'Could not start: ' + e.message; return; }
-    rec.lang = 'zh-CN'; let done = false;
+    rec.lang = 'zh-CN'; rec.interimResults = true; let done = false, h = '';
+    rec.onspeechend = () => { try { rec.stop(); } catch {} };
     $('wm').textContent = 'Listening... say 你好 (nǐ hǎo)';
-    const t = setTimeout(() => { if (!done) { done = true; try { rec.abort(); } catch {} report.micTest = 'no response after 8 seconds'; $('wm').textContent = 'Mic test: no response after 8 seconds.'; } }, 8000);
-    rec.onresult = (e) => { done = true; clearTimeout(t); const h = e.results[0][0].transcript; report.micTest = 'worked, heard ' + h; $('wm').textContent = 'Mic test worked. I heard: ' + h; };
+    setTimeout(() => { if (!done) { try { rec.stop(); } catch {} } }, 5000);
+    const t = setTimeout(() => { if (!done) { done = true; try { rec.abort(); } catch {} report.micTest = h ? 'worked, heard ' + h : 'no words after 8 seconds'; $('wm').textContent = h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words after 8 seconds.'; } }, 8000);
+    rec.onresult = (e) => { h = Array.from(e.results).map((r) => r[0].transcript).join(''); $('wm').textContent = 'Hearing: ' + h; };
+    rec.onend = () => { if (done) return; done = true; clearTimeout(t); report.micTest = h ? 'worked, heard ' + h : 'ended with no words'; $('wm').textContent = h ? 'Mic test worked. I heard: ' + h : 'Mic test: no words heard.'; };
     rec.onerror = (e) => { done = true; clearTimeout(t); report.micTest = 'error: ' + e.error; $('wm').textContent = 'Mic test error: ' + e.error; };
     try { rec.start(); } catch (e) { report.micTest = 'could not start: ' + e.message; }
   };
