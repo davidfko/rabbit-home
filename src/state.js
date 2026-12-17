@@ -1,5 +1,5 @@
 // Game data and the save file (kept only on this iPad).
-export const VERSION = '2.0';
+export const VERSION = '2.1';
 
 // Chapter 1: the 10 characters. hint = link to the Cantonese she already knows.
 export const CHARS = {
@@ -48,8 +48,11 @@ export const FURS = { snow: { name: 'Snow', c: 0xf7f4ef }, caramel: { name: 'Car
 
 const KEY = 'rabbit-game.v1';
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; } }
-export const S = Object.assign({ name: '', style: 'meadow', fur: 'snow', coins: 0, level: 1, missionsDone: 0, done: {}, items: [], chars: {}, srs: {}, reviewed: '', speech: {} }, load() || {});
-S.srs = S.srs || {}; S.speech = S.speech || {};
+export const S = Object.assign({ name: '', style: 'meadow', fur: 'snow', coins: 0, level: 1, missionsDone: 0, done: {}, items: [], chars: {}, srs: {}, reviewed: '', speech: {}, play: {}, miss: {} }, load() || {});
+S.srs = S.srs || {}; S.speech = S.speech || {}; S.play = S.play || {}; S.miss = S.miss || {};
+export const miss = (ch) => { if (CHARS[ch]) { S.miss[ch] = (S.miss[ch] || 0) + 1; save(); } };
+// Minutes played per day (counted while the game is on screen).
+setInterval(() => { if (document.visibilityState === 'visible') { const d = today(); S.play[d] = (S.play[d] || 0) + 1; save(); } }, 60000);
 // Players from Phase 0 already did breakfast.
 for (const ch in S.chars) if (!S.srs[ch]) S.srs[ch] = { box: 0, due: '' };
 if (S.missionsDone > 0 && !S.done.home) { S.done.home = true; ['水', '菜', '吃'].forEach((c) => { S.chars[c] = S.chars[c] || {}; }); }

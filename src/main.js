@@ -2,7 +2,7 @@
 import { startLoop, onFrame, snapCamera, input, cam, camera } from './scene.js';
 import { S, save, STYLES, FURS, report, CHARS } from './state.js';
 import { buildRabbit, pet, animatePet } from './models.js';
-import { $, esc, show, hide, hud, isOpen, toast, say, pickVoice, preloadEngine } from './ui.js';
+import { $, esc, show, hide, hud, isOpen, toast, say, pickVoice, preloadEngine, progressPage } from './ui.js';
 import { engineInfo } from './whisper.js';
 import { game, goInside, goOutside, nextMission, openBook, copyReport } from './missions.js';
 import { enterPlace, P } from './places.js';
@@ -29,8 +29,8 @@ function settings(first) {
     <label>Home style</label><div class="swatches">${opt('style', STYLES, S.style, (v) => v.wall)}</div>
     <div class="row"><button id="go">${first ? 'Start playing' : 'Done'}</button></div><p id="wm" class="sub"></p>
     ${first ? '' : `<div class="hint"><b>For Dad:</b> speech engine ${report.engineReady ? 'ready (' + engineInfo() + ')' : 'not loaded yet'}.
-      <div class="row"><button id="copy" class="ghost">Copy test report</button></div><p id="cmsg" class="sub"></p></div>`}`);
-  if (!first) $('copy').onclick = () => copyReport('cmsg');
+      <div class="row"><button id="prog" class="ghost">Progress page</button><button id="copy" class="ghost">Copy test report</button></div><p id="cmsg" class="sub"></p></div>`}`);
+  if (!first) { $('copy').onclick = () => copyReport('cmsg'); $('prog').onclick = () => progressPage(() => settings(false)); }
   document.querySelectorAll('#card .swatch').forEach((b) => b.onclick = () => {
     S[b.dataset.g] = b.dataset.k;
     document.querySelectorAll(`#card .swatch[data-g="${b.dataset.g}"]`).forEach((x) => x.classList.toggle('on', x === b));

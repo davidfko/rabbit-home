@@ -1,7 +1,7 @@
 // Cards, buttons and the learning activities (learn, write, quiz, speak).
 import HanziWriter from 'hanzi-writer';
 import { pinyin } from 'pinyin-pro';
-import { S, save, report, note, CHARS, ORDER, CHAPTERS, STYLES, VERSION, recordSkill, mastered, introduce } from './state.js';
+import { S, save, report, note, CHARS, ORDER, CHAPTERS, STYLES, VERSION, recordSkill, mastered, introduce, miss, today } from './state.js';
 import { renderer } from './scene.js';
 import { unloadEngine, loadEngine, record, transcribe, engineInfo, loudness, promptInfo } from './whisper.js';
 
@@ -87,7 +87,7 @@ export function write(ch, title) {
       onCorrectStroke: (d) => { $('wmsg').textContent = `Stroke ${d.strokeNum + 1} of ${d.strokeNum + 1 + d.strokesRemaining}`; },
       onComplete: () => {
         $('wmsg').textContent = 'Beautiful!';
-        recordSkill(ch, 'write'); note(`write ${ch}: ${mistakes} mistakes`);
+        recordSkill(ch, 'write'); note(`write ${ch}: ${mistakes} mistakes`); if (mistakes > 3) miss(ch);
         say(ch);
         setTimeout(() => { hide(); done(mistakes); }, 900);
       },
@@ -119,7 +119,7 @@ export function quiz(ch, mode, others) {
         say(ch);
         setTimeout(() => { hide(); done(tries); }, 1100);
       } else {
-        b.classList.add('wrong'); b.disabled = true;
+        b.classList.add('wrong'); b.disabled = true; miss(ch);
         $('qmsg').textContent = `That one is ${b.dataset.c} (${CHARS[b.dataset.c] ? CHARS[b.dataset.c].py : ''}). Try again.`;
         if (mode === 'listen') say(ch);
       }
@@ -171,7 +171,7 @@ export function speak(word, title, hint) {
       setTimeout(() => finish(true), 1500);
     };
     $('hear').onclick = () => say(word);
-    $('skip').onclick = () => { stat.tries += tries; save(); note(`speak ${word}: ` + (log.length ? log.join('; ') + ', then ' : '') + 'skipped'); finish(false); };
+    $('skip').onclick = () => { stat.tries += tries; [...word].forEach(miss); save(); note(`speak ${word}: ` + (log.length ? log.join('; ') + ', then ' : '') + 'skipped'); finish(false); };
     $('kbshow').onclick = () => { $('kb').hidden = false; $('kbin').focus(); };
     $('kbin').oninput = () => { const a = $('kbin').value; if (soundsLike(a, word)) { tries++; $('kbin').blur(); pass('with keyboard dictation', a); } };
     preloadEngine();
@@ -240,4 +240,24 @@ export function reportText() {
     `Places done: ${Object.keys(S.done).filter((k) => S.done[k]).join(', ') || 'none'}`,
     'Activity:', ...report.log.map((l) => '- ' + l),
     `Device: ${navigator.userAgent}`].join('\n');
+}
+
+// ---------- Progress page for Dad ----------
+export function progressPage(onBack) {
+  const learned = ORDER.filter((c) => S.chars[c]), done = ORDER.filter(mastered);
+  const days = []; for (let i = 6; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; days.push([d.toLocaleDateString('en-AU', { weekday: 'short' }), S.play[k] || 0]); }
+  const max = Math.max(30, ...days.map(([, m]) => m));
+  const weak = learned.filter((c) => S.miss[c]).sort((a, b) => S.miss[b] - S.miss[a]).slice(0, 6);
+  const sp = Object.values(S.speech), tries = sp.reduce((a, v) => a + v.tries, 0), passed = sp.reduce((a, v) => a + v.passed, 0);
+  const hardWords = Object.entries(S.speech).filter(([, v]) => v.tries > v.passed).sort((a, b) => (a[1].passed / a[1].tries) - (b[1].passed / b[1].tries)).slice(0, 4);
+  show(`<p class="tag">For Dad</p><h2>${esc(S.name || 'Rabbit')}'s progress</h2>
+    <div class="stats"><div><b>${learned.length}</b><span>characters learned (goal 300)</span></div><div><b>${done.length}</b><span>mastered</span></div><div><b>${days.reduce((a, [, m]) => a + m, 0)}</b><span>minutes this week</span></div></div>
+    <h3>Minutes played, last 7 days</h3>
+    <div class="bars">${days.map(([d, m]) => `<div><i style="height:${Math.round(m / max * 70)}px"></i><b>${m}</b><span>${d}</span></div>`).join('')}</div>
+    <h3>Chapters</h3><table>${CHAPTERS.map((c) => `<tr><th>${c.n}. ${c.name}</th><td>${c.chars.filter((x) => S.chars[x]).length} learned, ${c.chars.filter(mastered).length} mastered</td></tr>`).join('')}</table>
+    <h3>Needs practice</h3><p class="sub">${weak.length ? weak.map((c) => `<span class="han">${c}</span> (${S.miss[c]} misses)`).join(', ') : 'Nothing yet.'}</p>
+    <h3>Speaking</h3><p class="sub">${tries ? `Passed ${passed} words in ${tries} tries (${Math.round(passed / tries * 100)}%).` : 'No speaking yet.'}${hardWords.length ? ' Hardest: ' + hardWords.map(([w, v]) => `${w} ${v.passed}/${v.tries}`).join(', ') + '.' : ''}</p>
+    <p class="sub">Mastered = read, written, heard and said, on two different days.</p>
+    <div class="row"><button id="pback" class="ghost">Back</button></div>`);
+  $('pback').onclick = onBack;
 }
