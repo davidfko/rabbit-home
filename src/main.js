@@ -3,9 +3,10 @@ import HanziWriter from 'hanzi-writer';
 import dShui from './data/水.json';
 import dChi from './data/吃.json';
 import dCai from './data/菜.json';
+import { loadEngine, record, transcribe, engineInfo } from './whisper.js';
 
 {
-const VERSION = '0.9';
+const VERSION = '0.10';
 const STROKES = { '水': dShui, '吃': dChi, '菜': dCai };
 
 // ---------- Characters taught in this mission ----------
@@ -516,6 +517,7 @@ function finish() {
     ['Listening 菜', report.listening],
     ['Speaking 吃菜', report.speaking + (report.heard ? ' — heard: ' + report.heard : '')],
     ['Mic test', report.micTest || 'not run'],
+    ['Speech engine (beta)', (report.engine || []).join('; ') || 'not tried'],
   ];
   const text = 'Phase 0 test report\n' + lines.map(([a, b]) => a + ': ' + b).join('\n') + '\nDevice: ' + navigator.userAgent;
   show(`<h2>Mission complete. Level 2!</h2><p class="sub">${esc(S.name)} had breakfast. You learned 水, 菜 and 吃. +10 coins.</p>
@@ -554,7 +556,41 @@ function welcome() {
     <label for="nm">Rabbit's name</label><input id="nm" maxlength="16" autocomplete="off" value="${esc(S.name)}" placeholder="Type a name">
     <label>Fur</label><div class="swatches">${opt('fur', FURS, S.fur, (v) => v.c)}</div>
     <label>Home style</label><div class="swatches">${opt('style', STYLES, S.style, (v) => v.wall)}</div>
-    <div class="row"><button id="mtest" class="ghost">Test microphone</button><button id="go">Start the mission</button></div><p id="wm" class="sub"></p>`);
+    <div class="row"><button id="mtest" class="ghost">Test microphone</button><button id="go">Start the mission</button></div><p id="wm" class="sub"></p>
+    <div class="hint"><b>Beta: in-game speech engine.</b> Downloads about 100 MB once, then works without Safari's speech service.
+    <div class="row"><button id="etest" class="ghost">Load speech engine</button><button id="ecopy" class="ghost">Copy results</button></div><p id="em" class="sub"></p></div>`);
+  let eState = report.engineReady ? 'ready' : 'idle';
+  if (eState === 'ready') $('etest').textContent = 'Record 3 seconds: say 吃菜';
+  $('ecopy').onclick = () => {
+    const txt = `Engine test v${VERSION}\nEngine: ${engineInfo() || 'not loaded'}${report.engineLoad ? ', loaded in ' + report.engineLoad + ' s' : ''}\n${(report.engine || []).join('\n') || 'no recordings'}\nMic test: ${report.micTest || 'not run'}\nDevice: ${navigator.userAgent}`;
+    navigator.clipboard.writeText(txt).then(() => { $('em').textContent = 'Copied. Paste it into the chat with Claude.'; }, () => { $('em').textContent = 'Copy was blocked. Take a screenshot instead.'; });
+  };
+  $('etest').onclick = async () => {
+    const b = $('etest');
+    if (eState === 'busy') return;
+    if (eState === 'idle') {
+      eState = 'busy'; b.disabled = true; $('em').textContent = 'Downloading the speech engine...';
+      const t0 = performance.now();
+      try {
+        await loadEngine((mb, total) => { $('em').textContent = `Downloading the speech engine: ${mb} of ${total} MB`; });
+        report.engineLoad = ((performance.now() - t0) / 1000).toFixed(0); report.engineReady = true;
+        eState = 'ready'; b.textContent = 'Record 3 seconds: say 吃菜'; $('em').textContent = `Ready (${engineInfo()}). Tap record, then say 吃菜.`;
+      } catch (e) { eState = 'idle'; b.textContent = 'Load speech engine'; $('em').textContent = 'Could not load: ' + (e.message || e); (report.engine = report.engine || []).push('load failed: ' + (e.message || e)); }
+      b.disabled = false; return;
+    }
+    eState = 'busy'; b.disabled = true;
+    try {
+      $('em').textContent = 'Recording... say 吃菜 now';
+      const samples = await record(3000);
+      $('em').textContent = 'Thinking...';
+      const r = await transcribe(samples);
+      const a = r.text.replace(/[\s。，,.!！?？]/g, '');
+      const ok = a.includes('吃菜') || (CHI.some((c) => a.includes(c)) && CAI.some((c) => a.includes(c)));
+      (report.engine = report.engine || []).push(`#${report.engine.length + 1} heard "${r.text}" in ${r.secs} s${ok ? ' (match)' : ''}`);
+      $('em').textContent = `Heard: "${r.text}" (took ${r.secs} s)${ok ? '. That counts as 吃菜!' : ''}`;
+    } catch (e) { (report.engine = report.engine || []).push('error: ' + (e.message || e)); $('em').textContent = 'Error: ' + (e.message || e); }
+    eState = 'ready'; b.disabled = false; b.textContent = 'Record again: say 吃菜';
+  };
   $('mtest').onclick = () => {
     if (!SR) { $('wm').textContent = 'Speech recognition is not available in this browser.'; report.micTest = 'not available'; return; }
     const n = (report.micTests = (report.micTests || 0) + 1);
