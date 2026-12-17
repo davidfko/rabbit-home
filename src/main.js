@@ -64,7 +64,7 @@ if (!S.name) { enterPlace('home'); settings(true); }
 else if (nextMission() === 'home') goInside('home');
 else goOutside('home');
 // Start the speech engine download early (about 100 MB, cached after the first time).
-if (S.name) setTimeout(preloadEngine, 1500);
+
 
 // Hook for automated checks only (add ?test to the address).
 if (/[?&]test\b/.test(location.search)) window.__t = { P, pet, walk, S, input, cam, camera, game, goInside, goOutside };

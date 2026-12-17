@@ -1,5 +1,5 @@
 // Game data and the save file (kept only on this iPad).
-export const VERSION = '1.1';
+export const VERSION = '1.2';
 
 // Chapter 1: the 10 characters. hint = link to the Cantonese she already knows.
 export const CHARS = {

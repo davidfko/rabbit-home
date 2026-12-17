@@ -3,7 +3,7 @@ import HanziWriter from 'hanzi-writer';
 import { pinyin } from 'pinyin-pro';
 import { S, save, report, note, CHARS, ORDER, STYLES, VERSION, recordSkill, mastered } from './state.js';
 import { renderer } from './scene.js';
-import { loadEngine, record, transcribe, engineInfo, loudness, promptInfo } from './whisper.js';
+import { unloadEngine, loadEngine, record, transcribe, engineInfo, loudness, promptInfo } from './whisper.js';
 
 import d1 from './data/水.json'; import d2 from './data/菜.json'; import d3 from './data/吃.json'; import d4 from './data/買.json'; import d5 from './data/錢.json';
 import d6 from './data/球.json'; import d7 from './data/玩.json'; import d8 from './data/你.json'; import d9 from './data/好.json'; import d10 from './data/家.json';
@@ -144,6 +144,11 @@ export function preloadEngine() {
   loadEngine((mb, total) => { report.engineProgress = `${mb} of ${total} MB`; const el = $('smsg'); if (el && el.dataset.loading) el.textContent = `Getting the speech engine ready: ${mb} of ${total} MB`; })
     .then(() => { report.engineReady = true; report.engineLoad = ((performance.now() - t0) / 1000).toFixed(0); })
     .catch((e) => { engineStarted = false; report.engineError = e.message || String(e); });
+}
+export async function releaseEngine() {
+  if (!engineStarted && !report.engineReady) return;
+  engineStarted = false; report.engineReady = false;
+  await unloadEngine(); note('speech engine released');
 }
 export function speak(word, title, hint) {
   return new Promise((done) => {

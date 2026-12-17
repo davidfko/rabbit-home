@@ -32,6 +32,12 @@ export async function loadEngine(onProgress) {
   try { return await loading; } catch (e) { loading = null; throw e; }
 }
 
+// Free the engine's memory (it reloads from the cache in a few seconds when needed again).
+export async function unloadEngine() {
+  const a = asr; asr = null; loading = null; device = '';
+  if (a && a.dispose) { try { await a.dispose(); } catch {} }
+}
+
 // Record from the microphone for `ms` milliseconds; returns 16 kHz mono samples.
 export async function record(ms) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });

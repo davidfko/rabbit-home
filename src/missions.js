@@ -1,6 +1,6 @@
 // Chapter 1 missions, the town flow, free play, practice and the shop.
 import { S, save, CHARS, ORDER, note, recordSkill, mastered } from './state.js';
-import { $, esc, show, hide, hud, toast, reward, steps, banner, say, learn, write, quiz, speak, preloadEngine, stickerBook, reportText } from './ui.js';
+import { $, esc, show, hide, hud, toast, reward, steps, banner, say, learn, write, quiz, speak, preloadEngine, releaseEngine, stickerBook, reportText } from './ui.js';
 import { pet, hop } from './models.js';
 import { P, DECOR, enterPlace, wiggle, hopTo, flyTo, hearts, THREE } from './places.js';
 import { PLACES, walk, enterTown, leaveTown } from './town.js';
@@ -26,13 +26,16 @@ function townBanner() {
   banner(m ? `<b>Next:</b> ${nextText(m)}. Follow the yellow arrow.<small>Walk: joystick or tap the ground. Turn: drag the view.</small>`
     : `<b>Chapter 1 complete!</b> Visit any place, or practise in Characters.<small>Walk: joystick or tap the ground. Turn: drag the view.</small>`);
 }
-export function goOutside(from) {
+export async function goOutside(from) {
   hide(); $('prompt').hidden = true; steps(null);
   game.where = 'town';
+  note('going outside from ' + from);
+  await releaseEngine(); // the town and the speech engine together use too much memory
   const m = nextMission();
   walk.next = m ? placeOf(m) : null;
   enterTown(from);
   townBanner();
+  note('town ready');
 }
 const canEnter = (id) => { if (id === 'home' || S.done[id]) return true; const m = nextMission(); return m && placeOf(m) === id; };
 export async function goInside(id) {
