@@ -5,7 +5,7 @@ import dChi from './data/吃.json';
 import dCai from './data/菜.json';
 
 {
-const VERSION = '0.5';
+const VERSION = '0.6';
 const STROKES = { '水': dShui, '吃': dChi, '菜': dCai };
 
 // ---------- Characters taught in this mission ----------
@@ -540,7 +540,7 @@ function welcome() {
     <label for="nm">Rabbit's name</label><input id="nm" maxlength="16" autocomplete="off" value="${esc(S.name)}" placeholder="Type a name">
     <label>Fur</label><div class="swatches">${opt('fur', FURS, S.fur, (v) => v.c)}</div>
     <label>Home style</label><div class="swatches">${opt('style', STYLES, S.style, (v) => v.wall)}</div>
-    <div class="row"><button id="mtest" class="ghost">Test microphone</button><button id="go">Start the first mission</button></div><p id="wm" class="sub"></p>`);
+    <div class="row"><button id="mtest" class="ghost">Test microphone</button><button id="go">Start the mission</button></div><p id="wm" class="sub"></p>`);
   $('mtest').onclick = () => {
     if (!SR) { $('wm').textContent = 'Speech recognition is not available in this browser.'; report.micTest = 'not available'; return; }
     let rec; try { rec = new SR(); } catch (e) { $('wm').textContent = 'Could not start: ' + e.message; return; }
